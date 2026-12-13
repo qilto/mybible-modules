@@ -990,20 +990,26 @@ def load_henry_intros_and_headings(cache_dir):
         return intros, headings
     con = sqlite3.connect(henry_db)
     for bnum, txt in con.execute("SELECT book_number, text FROM commentaries WHERE chapter_number_from=0"):
-        intros[bnum] = txt
+        # Strip CCEL title-page spaced-letter headings (e.g. 'W I T H  P R A C T I C A L', 'EXPOSITION,')
+        cleaned_intro = re.sub(
+            r"<h4><font[^>]*>(?:(?:[A-Z]\s+){3,}[A-Z][^<]*|EXPOSITION,?|AN|ON THE|OF THE|OF|THE|OLD TESTAMENT\.?|NEW TESTAMENT\.?)</font></h4>",
+            "",
+            txt,
+        )
+        cleaned_intro = re.sub(r"<p><b>(?:AN|THE|OF)</b></p>", "", cleaned_intro)
+        intros[bnum] = cleaned_intro.strip()
 
     # Collect first <h4> heading per passage (from content_fragments + single-verse rows)
+    raw_headings = []
     seen_pos = set()
     h4_re = re.compile(r"<h4>(?:<font[^>]*>)?(.*?)(?:</font>)?</h4>", re.S)
 
     def clean_heading(raw_h):
         h = html.unescape(re.sub(r"<[^>]+>", "", raw_h)).strip()
-        # Strip parenthetical dates like '(B.C. 4004.)' or '(A.D. 58.)'
         h = re.sub(r"\s*\((?:B\.?\s*C\.?|A\.?\s*D\.?)[^)]*\)", "", h, flags=re.I).strip()
         h = h.rstrip(".").strip()
         return h
 
-    # Fragments encode exact starting verse in id: p_{b}_{c1}_{v1}_{v2}
     if con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='content_fragments'").fetchone():
         for fid, fhtml in con.execute("SELECT id, fragment FROM content_fragments"):
             m_id = re.match(r"^p_(\d+)_(\d+)_(\d+)_(\d+)$", fid)
@@ -1015,7 +1021,7 @@ def load_henry_intros_and_headings(cache_dir):
                 title = clean_heading(mh.group(1))
                 if title and len(title) <= 140:
                     seen_pos.add((b, c, v))
-                    headings.append((b, c, v, title))
+                    raw_headings.append((b, c, v, title))
 
     for b, c, v, txt in con.execute(
         "SELECT book_number, chapter_number_from, verse_number_from, text "
@@ -1026,7 +1032,16 @@ def load_henry_intros_and_headings(cache_dir):
             title = clean_heading(mh.group(1))
             if title and len(title) <= 140:
                 seen_pos.add((b, c, v))
-                headings.append((b, c, v, title))
+                raw_headings.append((b, c, v, title))
+
+    # Sort canonically and deduplicate consecutive identical headings within the same chapter
+    raw_headings.sort(key=lambda r: (r[0], r[1], r[2]))
+    last_in_chap = {}
+    for b, c, v, title in raw_headings:
+        if last_in_chap.get((b, c)) == title.lower():
+            continue
+        last_in_chap[(b, c)] = title.lower()
+        headings.append((b, c, v, title))
 
     con.close()
     return intros, headings
