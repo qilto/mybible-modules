@@ -2280,15 +2280,13 @@ def verify_bible_module(mod, zip_path):
 
     scnt = con.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
     icnt = con.execute("SELECT COUNT(*) FROM introductions").fetchone()[0]
-    pcnt = con.execute("SELECT COUNT(*) FROM verses WHERE text LIKE '%<t>%'").fetchone()[0]
     mcnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
     assert icnt == 67, f"Expected 67 introductions (module + 66 books), got {icnt}"
     assert scnt > 2000, f"Expected >2000 section subheadings, got {scnt}"
-    assert pcnt > 7000, f"Expected >7000 poetic <t> verses, got {pcnt}"
     for bnum, ihtml in con.execute("SELECT book_number, introduction FROM introductions"):
         assert not check_balanced_html(ihtml.replace("<br/>", "<br>")), f"Unbalanced intro HTML for book {bnum}"
     print(
-        f"  Verified {mod['file_name']}: {vcnt} verses ({pcnt} poetic), {scnt} subheadings, "
+        f"  Verified {mod['file_name']}: {vcnt} verses, {scnt} subheadings, "
         f"{icnt} intros, {mcnt} morph rules, {matched_fn} matched footnotes, 0 tag errors"
     )
     con.close()

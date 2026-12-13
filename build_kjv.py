@@ -730,8 +730,8 @@ def load_hebrew_morph_rows(kjv_cache):
     return [(k, "", "en", v) for k, v in sorted(data.items())]
 
 
-def parse_strong_morph_pairs(w_el):
-    """Extract MyBible '<S>num</S><m>code</m>' tags from an OSIS <w> element."""
+def parse_strong_morph_list(w_el):
+    """Return list of individual '<S>num</S>[<m>code</m>]' units for an OSIS <w> element."""
     lemmas = (w_el.attrib.get("lemma") or "").split()
     morphs = (w_el.attrib.get("morph") or "").split()
     s_nums = []
@@ -748,18 +748,20 @@ def parse_strong_morph_pairs(w_el):
         elif mp.startswith("strongMorph:"):
             m_codes.append(mp[len("strongMorph:") :])
 
-    tags = []
+    units = []
     if s_nums:
-        # When fewer morphs than Strong's (e.g. H0853 direct-obj + H01254 verb), align morphs to the end
         offset = max(0, len(s_nums) - len(m_codes))
         for idx, s in enumerate(s_nums):
-            tags.append(f"<S>{s}</S>")
+            u = f"<S>{s}</S>"
             mi = idx - offset
             if 0 <= mi < len(m_codes):
-                tags.append(f"<m>{m_codes[mi]}</m>")
-        for extra in m_codes[len(s_nums) :]:
-            tags.append(f"<m>{extra}</m>")
-    return "".join(tags)
+                u += f"<m>{m_codes[mi]}</m>"
+            units.append(u)
+    return units
+
+
+def parse_strong_morph_pairs(w_el):
+    return "".join(parse_strong_morph_list(w_el))
 
 
 def format_kjv_margin_note(raw_note, link_fn, style_fn):
@@ -1099,22 +1101,31 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
         v_archaic_seen = set()
         v_archaic_idx = 0
 
-    def emit_plain_text(txt, in_jesus=False, in_italics=False, sm_tags=""):
+    def emit_plain_text(txt, in_jesus=False, in_italics=False, sm_tags="", sm_units=None):
         """Emit text into v_buf, applying PCE spellings, per-word Strong's/morph tags, and archaic <f> markers."""
         nonlocal v_archaic_idx
         if not txt or cur_v == 0:
             return
         txt = apply_pce_word_spelling(txt, cur_book, cur_ch, cur_v)
+        matches = list(_WORD_TOKEN_RE.finditer(txt))
+        # When a 2-word phrase like 'the Word' has 2 Strong's units (article G3588 + noun G3056),
+        # assign 1:1 instead of repeating both Strong's on both words
+        use_one_to_one = (
+            sm_units
+            and len(sm_units) == len(matches) == 2
+            and matches[0].group(0).lower() in ("the", "a", "an", "of", "to", "in", "and")
+            and sm_units[0].startswith(("<S>3588</S>", "<S>853</S>"))
+        )
         out_parts = []
         pos = 0
-        for m in _WORD_TOKEN_RE.finditer(txt):
-            # Emit leading whitespace/punctuation before this word
+        for wi, m in enumerate(matches):
             if m.start() > pos:
                 out_parts.append(wrap_text(txt[pos : m.start()], in_jesus, in_italics))
             w = m.group(0)
             out_parts.append(wrap_text(w, in_jesus, in_italics))
-            if sm_tags:
-                out_parts.append(sm_tags)
+            tag_for_w = sm_units[wi] if use_one_to_one else sm_tags
+            if tag_for_w:
+                out_parts.append(tag_for_w)
             wl = w.lower()
             if wl in ARCHAIC_GLOSSARY and wl not in v_archaic_seen:
                 v_archaic_seen.add(wl)
@@ -1283,15 +1294,14 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
 
         if tag == "w":
             if cur_v > 0:
-                w_sm = parse_strong_morph_pairs(el)
+                w_units = parse_strong_morph_list(el)
+                w_sm = "".join(w_units)
                 has_words = bool(_WORD_TOKEN_RE.search("".join(el.itertext())))
                 if not has_words:
-                    # Empty <w> (untranslated Greek/Hebrew particle)
-                    if w_sm:
-                        v_buf.append(w_sm)
+                    # Skip orphan empty <w/> tags so they never clutter layout
                     return
                 if el.text:
-                    emit_plain_text(el.text, in_jesus, in_italics, w_sm)
+                    emit_plain_text(el.text, in_jesus, in_italics, w_sm, w_units if len(el) == 0 else None)
                 for ch in el:
                     walk(ch, in_jesus, in_italics, w_sm)
                     if ch.tail:
@@ -1309,13 +1319,19 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     walk(root)
     flush_verse()
 
-    # Apply 1873 Cambridge Paragraph Bible poetry formatting (<t>...</t> + <br/>)
+    # Use 1873 CPB stanza/paragraph boundaries cleanly (no narrow <t> squeeze or premature mid-verse <br/>)
     cpb_poetry = load_cpb_poetry(kjv_cache)
-    poetic_applied = 0
+    poetic_stanzas = 0
+    prev_was_poetic = False
     for idx_v, (b, c, v, txt) in enumerate(verses):
-        if (b, c, v) in cpb_poetry:
-            verses[idx_v] = (b, c, v, apply_poetry_formatting(txt, cpb_poetry[(b, c, v)]))
-            poetic_applied += 1
+        is_poetic = (b, c, v) in cpb_poetry
+        # Ensure clean paragraph break when entering/leaving a poetic block (without forcing narrow <t> or mid-verse <br/>)
+        if is_poetic and not prev_was_poetic and v > 1 and not txt.startswith("<pb/>"):
+            verses[idx_v] = (b, c, v, "<pb/>" + txt)
+            poetic_stanzas += 1
+        elif not is_poetic and prev_was_poetic and v > 1 and not txt.startswith("<pb/>"):
+            verses[idx_v] = (b, c, v, "<pb/>" + txt)
+        prev_was_poetic = is_poetic
 
     # Merge 66 Book Introductions + ~3,500 Section Subheadings from Matthew Henry
     book_intros, henry_headings = load_henry_intros_and_headings(cache_dir)
@@ -1466,7 +1482,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     archaic_cnt = sum(1 for _, _, _, mk, _ in footnotes if mk[1].isalpha())
     col_cnt = sum(1 for _, _, _, mk, _ in footnotes if mk == "[*]")
     print(
-        f"Built {zip_name}: {len(verses)} verses ({poetic_applied} poetic), {len(stories)} subheadings, "
+        f"Built {zip_name}: {len(verses)} verses ({poetic_stanzas} poetic breaks), {len(stories)} subheadings, "
         f"{len(book_intros)} book intros, {len(morph_map)} morph codes, {len(footnotes)} footnotes "
         f"(margin={margin_cnt}, archaic={archaic_cnt}, colophon={col_cnt}), {size_kb:.1f} KB"
     )
