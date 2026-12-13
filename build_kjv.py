@@ -817,7 +817,7 @@ def apply_pce_word_spelling(txt, book_num, ch, v):
         txt = txt.replace("Abi–ezer", "Abiezer").replace("Abi-ezer", "Abiezer")
     elif (book_num, ch, v) == (530, 16, 22):
         txt = txt.replace("Maranatha", "Maran-atha")
-    elif (book_num, ch, v) == (60, 18, 24):
+    elif (book_num, ch, v) == (150, 2, 26):
         txt = txt.replace("Gaba", "Geba")
     return txt
 
