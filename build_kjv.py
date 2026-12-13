@@ -785,6 +785,50 @@ def format_archaic_note(word, meaning):
     )
 
 
+# Pure Cambridge Edition (PCE ~1900) word-level alignment over CrossWire KJV2006
+PCE_WORD_MAP = {
+    "enquire": "inquire", "enquired": "inquired", "enquiry": "inquiry", "enquirest": "inquirest",
+    "counsellor": "counseller", "counsellors": "counsellers",
+    "razor": "rasor", "expenses": "expences", "ankles": "ancles", "instructers": "instructors",
+}
+_PCE_WORD_RE = re.compile(r"\b(" + "|".join(PCE_WORD_MAP.keys()) + r")\b", re.I)
+
+
+def apply_pce_word_spelling(txt, book_num, ch, v):
+    """Apply Pure Cambridge Edition (PCE 1900) spellings/readings to plain text before tagging."""
+    def _repl(m):
+        w = m.group(0)
+        rep = PCE_WORD_MAP[w.lower()]
+        if w.isupper():
+            return rep.upper()
+        if w[0].isupper():
+            return rep[0].upper() + rep[1:]
+        return rep
+
+    txt = _PCE_WORD_RE.sub(_repl, txt)
+    # Normalize inconsistent æ ligatures in kjvfull.xml (e.g. Luke) to searchable ASCII 'ae'
+    txt = txt.replace("æ", "ae").replace("Æ", "Ae")
+    # Specific PCE proper-name & reading fixes
+    if (book_num, ch, v) in ((90, 28, 7), (230, 83, 10)):
+        txt = txt.replace("Endor", "En-dor")
+    elif (book_num, ch, v) == (120, 19, 37):
+        txt = txt.replace("Esar–haddon", "Esarhaddon").replace("Esar-haddon", "Esarhaddon")
+    elif (book_num, ch, v) == (130, 27, 12):
+        txt = txt.replace("Abi–ezer", "Abiezer").replace("Abi-ezer", "Abiezer")
+    elif (book_num, ch, v) == (530, 16, 22):
+        txt = txt.replace("Maranatha", "Maran-atha")
+    elif (book_num, ch, v) == (60, 18, 24):
+        txt = txt.replace("Gaba", "Geba")
+    return txt
+
+
+def apply_pce_verse_patch(book_num, ch, v, verse_html):
+    """Apply verse-level PCE phrase adjustments without touching Strong's/morphology tags."""
+    if (book_num, ch, v) == (20, 23, 23):
+        verse_html = verse_html.replace(", the Hivites", ", and the Hivites")
+    return verse_html
+
+
 def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style, link_fn, style_fn):
     kjv_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/kjv_cache"
     os.makedirs(kjv_cache, exist_ok=True)
@@ -825,6 +869,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
             txt = "".join(v_buf)
             txt = re.sub(r"[ \t]+", " ", txt).strip()
             txt = re.sub(r"\s+([,.;:?!])", r"\1", txt)
+            txt = apply_pce_verse_patch(cur_book, cur_ch, cur_v, txt)
             verses.append((cur_book, cur_ch, cur_v, txt))
             last_verse_key = (cur_book, cur_ch, cur_v)
         cur_v = 0
@@ -834,10 +879,11 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
         v_archaic_idx = 0
 
     def emit_plain_text(txt, in_jesus=False, in_italics=False):
-        """Emit text into v_buf, attaching archaic-word <f>[a]</f> markers cleanly."""
+        """Emit text into v_buf, applying PCE spellings and attaching archaic-word <f>[a]</f> markers."""
         nonlocal v_archaic_idx
         if not txt or cur_v == 0:
             return
+        txt = apply_pce_word_spelling(txt, cur_book, cur_ch, cur_v)
         # Scan for archaic words and attach inline <f>[a]</f> right after each first occurrence in verse
         out_parts = []
         pos = 0
@@ -1060,17 +1106,19 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     cur.execute("CREATE TABLE introductions (book_number NUMERIC, introduction TEXT, PRIMARY KEY (book_number))")
     cur.execute("CREATE TABLE morphology_indications (indication TEXT, applicable_to TEXT, language TEXT, meaning TEXT)")
 
-    description = "King James Version (Strong's, Morphology, Red Letter, Footnotes & Archaic Word Notes)"
+    description = "King James Version — Pure Cambridge Edition (Strong's, Morphology, Red Letter, Footnotes & Archaic Word Notes)"
     detailed_info = (
-        "<h2>Holy Bible — King James Version (1769)</h2>"
-        "<p>Full-featured study edition built from CrossWire KJV2006 OSIS XML:</p>"
-        "<p>• <b>Strong's Numbers</b> (OT Hebrew &amp; NT Greek) on every word<br/>"
+        "<h2>Holy Bible — King James Version (Pure Cambridge Edition)</h2>"
+        "<p>Full-featured study edition combining the <b>Pure Cambridge Edition (PCE 1900)</b> "
+        "text with the CrossWire KJV2006 Strong's &amp; morphology study apparatus:</p>"
+        "<p>• <b>Pure Cambridge Edition (PCE)</b> text &amp; spelling<br/>"
+        "• <b>Strong's Numbers</b> (OT Hebrew &amp; NT Greek) on every word<br/>"
         "• <b>Hebrew &amp; Greek Morphology</b> (Robinson NT + 135 Hebrew OT verb stems/moods decoded in English)<br/>"
         "• <b>Words of Christ in Red</b> (&lt;J&gt;)<br/>"
         "• <b>Translator Italics</b> (&lt;i&gt;)<br/>"
         "• <b>Original 1611/1769 KJV Marginal Footnotes</b> ([1], [2])<br/>"
         "• <b>Archaic KJV Word Definitions</b> ([a], [b]) — inline clickable glosses for obsolete and shifted-meaning words<br/>"
-        "• <b>Paragraph Breaks</b>, <b>Psalm Titles</b>, <b>Psalm 119 Hebrew Acrostics</b>, and <b>Epistle Colophons</b> ([c])</p>"
+        "• <b>Paragraph Breaks</b>, <b>Psalm Titles</b>, <b>Psalm 119 Hebrew Acrostics</b>, and <b>Epistle Colophons</b> ([*])</p>"
         "<p>KJV text public domain; Strong's/morphology tagging from CrossWire KJV2006.</p>"
     )
     info_rows = [

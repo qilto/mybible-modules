@@ -2267,10 +2267,14 @@ def verify_bible_module(mod, zip_path):
         assert not errs, f"Unbalanced verse tags at {(b,c,v)}: {errs}"
     assert matched_fn == len(fn_keys), f"Footnote count mismatch: {matched_fn} in verses vs {len(fn_keys)} in DB"
 
-    # Verify clean plain text spacing/punctuation on canonical spot-checks
+    # Verify clean plain text spacing/punctuation & PCE alignment on canonical spot-checks
     g11 = con.execute("SELECT text FROM verses WHERE book_number=10 AND chapter=1 AND verse=1").fetchone()[0]
     g11_plain = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", g11).strip()
     assert g11_plain == "In the beginning God created the heaven and the earth.", f"Bad Gen 1:1: {g11_plain!r}"
+    ex2323 = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", con.execute("SELECT text FROM verses WHERE book_number=20 AND chapter=23 AND verse=23").fetchone()[0])
+    assert "and the Canaanites, and the Hivites" in ex2323, f"Missing PCE Exod 23:23: {ex2323}"
+    c1622 = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", con.execute("SELECT text FROM verses WHERE book_number=530 AND chapter=16 AND verse=22").fetchone()[0])
+    assert "Maran-atha" in c1622, f"Missing PCE 1 Cor 16:22: {c1622}"
     ps119_title = con.execute("SELECT title FROM stories WHERE book_number=230 AND chapter=119 AND verse=1").fetchone()
     assert ps119_title and "ALEPH" in ps119_title[0], f"Missing Ps 119:1 acrostic title: {ps119_title}"
 
