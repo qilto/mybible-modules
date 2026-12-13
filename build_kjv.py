@@ -825,7 +825,7 @@ def apply_pce_word_spelling(txt, book_num, ch, v):
 def apply_pce_verse_patch(book_num, ch, v, verse_html):
     """Apply verse-level PCE phrase adjustments without touching Strong's/morphology tags."""
     if (book_num, ch, v) == (20, 23, 23):
-        verse_html = verse_html.replace(", the Hivites", ", and the Hivites")
+        verse_html = re.sub(r", (the(?:<S>\d+</S>)* Hivites)", r", and \1", verse_html)
     return verse_html
 
 
@@ -1047,6 +1047,9 @@ def load_henry_intros_and_headings(cache_dir):
     return intros, headings
 
 
+_WORD_TOKEN_RE = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)?")
+
+
 def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style, link_fn, style_fn):
     kjv_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/kjv_cache"
     os.makedirs(kjv_cache, exist_ok=True)
@@ -1096,17 +1099,22 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
         v_archaic_seen = set()
         v_archaic_idx = 0
 
-    def emit_plain_text(txt, in_jesus=False, in_italics=False):
-        """Emit text into v_buf, applying PCE spellings and attaching archaic-word <f>[a]</f> markers."""
+    def emit_plain_text(txt, in_jesus=False, in_italics=False, sm_tags=""):
+        """Emit text into v_buf, applying PCE spellings, per-word Strong's/morph tags, and archaic <f> markers."""
         nonlocal v_archaic_idx
         if not txt or cur_v == 0:
             return
         txt = apply_pce_word_spelling(txt, cur_book, cur_ch, cur_v)
-        # Scan for archaic words and attach inline <f>[a]</f> right after each first occurrence in verse
         out_parts = []
         pos = 0
-        for m in _ARCHAIC_WORD_RE.finditer(txt):
-            w = m.group(1)
+        for m in _WORD_TOKEN_RE.finditer(txt):
+            # Emit leading whitespace/punctuation before this word
+            if m.start() > pos:
+                out_parts.append(wrap_text(txt[pos : m.start()], in_jesus, in_italics))
+            w = m.group(0)
+            out_parts.append(wrap_text(w, in_jesus, in_italics))
+            if sm_tags:
+                out_parts.append(sm_tags)
             wl = w.lower()
             if wl in ARCHAIC_GLOSSARY and wl not in v_archaic_seen:
                 v_archaic_seen.add(wl)
@@ -1114,10 +1122,8 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
                 v_archaic_idx += 1
                 marker = f"[{letter}]"
                 footnotes.append((cur_book, cur_ch, cur_v, marker, format_archaic_note(w, ARCHAIC_GLOSSARY[wl])))
-                seg = txt[pos : m.end()]
-                out_parts.append(wrap_text(seg, in_jesus, in_italics))
                 out_parts.append(f"<f>{marker}</f>")
-                pos = m.end()
+            pos = m.end()
         rem = txt[pos:]
         if rem:
             out_parts.append(wrap_text(rem, in_jesus, in_italics))
@@ -1128,7 +1134,6 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
             return ""
         if not seg.strip():
             return seg
-        # Preserve leading/trailing whitespace outside <J>/<i> tags
         m = re.match(r"^(\s*)(.*?)(\s*)$", seg, re.S)
         lead, core, trail = m.group(1), m.group(2), m.group(3)
         if in_italics:
@@ -1137,7 +1142,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
             core = f"<J>{core}</J>"
         return lead + core + trail
 
-    def walk(el, in_jesus=False, in_italics=False):
+    def walk(el, in_jesus=False, in_italics=False, sm_tags=""):
         nonlocal cur_book, cur_ch, cur_v, pending_pb, v_margin_idx
         tag = el.tag.replace(OSIS_NS, "")
 
@@ -1254,48 +1259,52 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
         if tag == "q":
             next_jesus = in_jesus or (el.attrib.get("who") == "Jesus")
             if el.text:
-                emit_plain_text(el.text, next_jesus, in_italics)
+                emit_plain_text(el.text, next_jesus, in_italics, sm_tags)
             for ch in el:
-                walk(ch, next_jesus, in_italics)
+                walk(ch, next_jesus, in_italics, sm_tags)
                 if ch.tail:
-                    emit_plain_text(ch.tail, next_jesus, in_italics)
+                    emit_plain_text(ch.tail, next_jesus, in_italics, sm_tags)
             return
 
         if tag == "transChange":
             next_ital = in_italics or (el.attrib.get("type") == "added")
             if el.text:
-                emit_plain_text(el.text, in_jesus, next_ital)
+                emit_plain_text(el.text, in_jesus, next_ital, sm_tags)
             for ch in el:
-                walk(ch, in_jesus, next_ital)
+                walk(ch, in_jesus, next_ital, sm_tags)
                 if ch.tail:
-                    emit_plain_text(ch.tail, in_jesus, next_ital)
+                    emit_plain_text(ch.tail, in_jesus, next_ital, sm_tags)
             return
 
         if tag == "divineName":
             txt = "".join(el.itertext()).upper()
-            emit_plain_text(txt, in_jesus, in_italics)
+            emit_plain_text(txt, in_jesus, in_italics, sm_tags)
             return
 
         if tag == "w":
             if cur_v > 0:
-                sm_tags = parse_strong_morph_pairs(el)
+                w_sm = parse_strong_morph_pairs(el)
+                has_words = bool(_WORD_TOKEN_RE.search("".join(el.itertext())))
+                if not has_words:
+                    # Empty <w> (untranslated Greek/Hebrew particle)
+                    if w_sm:
+                        v_buf.append(w_sm)
+                    return
                 if el.text:
-                    emit_plain_text(el.text, in_jesus, in_italics)
+                    emit_plain_text(el.text, in_jesus, in_italics, w_sm)
                 for ch in el:
-                    walk(ch, in_jesus, in_italics)
+                    walk(ch, in_jesus, in_italics, w_sm)
                     if ch.tail:
-                        emit_plain_text(ch.tail, in_jesus, in_italics)
-                if sm_tags:
-                    v_buf.append(sm_tags)
+                        emit_plain_text(ch.tail, in_jesus, in_italics, w_sm)
             return
 
         # Default container traversal
         if el.text and cur_v > 0:
-            emit_plain_text(el.text, in_jesus, in_italics)
+            emit_plain_text(el.text, in_jesus, in_italics, sm_tags)
         for ch in el:
-            walk(ch, in_jesus, in_italics)
+            walk(ch, in_jesus, in_italics, sm_tags)
             if ch.tail and cur_v > 0:
-                emit_plain_text(ch.tail, in_jesus, in_italics)
+                emit_plain_text(ch.tail, in_jesus, in_italics, sm_tags)
 
     walk(root)
     flush_verse()
