@@ -12,6 +12,46 @@
       "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
     },
     {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Henry.commentaries.zip",
+      "file_name": "Henry.commentaries.zip",
+      "language_code": "en",
+      "description": "Matthew Henry — Complete Commentary on the Whole Bible",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Poole.commentaries.zip",
+      "file_name": "Poole.commentaries.zip",
+      "language_code": "en",
+      "description": "Matthew Poole — Annotations upon the Holy Bible",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Gill.commentaries.zip",
+      "file_name": "Gill.commentaries.zip",
+      "language_code": "en",
+      "description": "John Gill — Exposition of the Entire Bible",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Trapp.commentaries.zip",
+      "file_name": "Trapp.commentaries.zip",
+      "language_code": "en",
+      "description": "John Trapp — Complete Commentary on the Old and New Testaments",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Hall.commentaries.zip",
+      "file_name": "Hall.commentaries.zip",
+      "language_code": "en",
+      "description": "Joseph Hall — Explication of Hard Texts of Scripture (1633)",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Hodge-c.commentaries.zip",
       "file_name": "Hodge-c.commentaries.zip",
       "language_code": "en",

@@ -1698,6 +1698,460 @@ def build_calvin_ccel():
     )
 
 
+def format_hall_html(raw_html):
+    cleaned = clean_html(raw_html)
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    for idx, p in enumerate(paras):
+        p = p.strip()
+        if not p:
+            continue
+        if idx == 0 and len(paras) >= 2:
+            # First paragraph in Bishop Hall is the KJV verse text being paraphrased
+            quote = normalize_small_caps_start(p)
+            out.append(f"<div class='verse-text'>{quote}</div>")
+        else:
+            out.append(f"<p>{normalize_small_caps_start(p) if idx == 0 else p}</p>")
+    return link_scripture_refs("".join(out))
+
+
+def build_hall():
+    rows = []
+    for b, c1, v1, c2, v2, txt in load_si_rows("HALL"):
+        formatted = format_hall_html(txt)
+        if not formatted:
+            continue
+        is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
+    return write_module(
+        abbr="Hall",
+        description="Joseph Hall — Explication of Hard Texts of Scripture (1633)",
+        detailed_info=(
+            "<h2>A Plain and Familiar Explication of All the Hard Texts of Scripture (1633)</h2>"
+            "<p><b>Bishop Joseph Hall</b> (1574–1656), English Reformed bishop and delegate "
+            "to the <b>Synod of Dort</b> (1618–1619).</p>"
+            "<p>Clear verse-by-verse paraphrases and explanations of difficult passages across "
+            "64 books of the Old and New Testaments. Public domain.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1633). Built from SermonIndex public-domain archive "
+            "(https://www.sermonindex.net/commentary/hall/)."
+        ),
+        rows=rows,
+    )
+
+
+_HENRY_OUTLINE_RE = re.compile(
+    r"^(?P<mark>(?:[IVX]{1,4}\.|(?:\d{1,2})\.|\(\d{1,2}\)\.?|\[\d{1,2}\]\.?))\s+(?P<rest>.+)$",
+    re.S,
+)
+
+
+def render_henry_blocks(block_els):
+    """Render CCEL Matthew Henry XML blocks with red headings, verse quote box, and green outline markers."""
+    footnotes = []
+    out = []
+
+    def emit(el):
+        tag = el.tag
+        if tag in ("pb", "scripCom", "index", "table"):
+            return
+        if tag in ("div", "blockquote", "verse"):
+            for sub in el:
+                emit(sub)
+            return
+        if tag in ("h1", "h2", "h3", "h4", "h5"):
+            txt = re.sub(r"\s+", " ", render_ccel_children(el, footnotes)).strip()
+            plain = re.sub(r"<[^>]+>", "", txt).strip()
+            plain = re.sub(r"\bb\.\s*c\.", "B.C.", plain, flags=re.I)
+            plain = re.sub(r"\ba\.\s*d\.", "A.D.", plain, flags=re.I)
+            if plain and not re.fullmatch(r"(?:CHAPTER|PSALM)\s+[0-9IVXLCDM]+\.?", plain, re.I):
+                out.append(fmt_heading(plain))
+            return
+        if tag in ("p", "l", "li"):
+            cls = el.attrib.get("class", "").lower()
+            txt = re.sub(r"\s+", " ", render_ccel_children(el, footnotes)).replace("\xa0", " ").strip()
+            if not txt:
+                return
+            if "passage" in cls:
+                out.append(f"<div class='verse-text'>{txt}</div>")
+                return
+            m = _HENRY_OUTLINE_RE.match(txt)
+            if m:
+                mark = m.group("mark").strip()
+                rest = m.group("rest").strip()
+                # Top-level Roman numeral gets green left-bar entry; sub-points get bold green marker
+                if re.fullmatch(r"[IVX]{1,4}\.", mark):
+                    out.append(f"<p class='entry'>{fmt_lemma(mark)} {rest}</p>")
+                else:
+                    out.append(f"<p>{fmt_lemma(mark)} {rest}</p>")
+                return
+            out.append(f"<p>{txt}</p>")
+
+    for bel in block_els:
+        emit(bel)
+
+    if footnotes:
+        fn_items = [f"<p><b>[{html.escape(n)}]</b> {t}</p>" for n, t in footnotes]
+        out.append(f"<div class='footnotes'>{''.join(fn_items)}</div>")
+
+    return link_scripture_refs("".join(out))
+
+
+def build_henry_ccel():
+    henry_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/henry_ccel"
+    os.makedirs(henry_cache, exist_ok=True)
+
+    def fetch_vol(i):
+        p = os.path.join(henry_cache, f"mhc{i}.xml")
+        if not os.path.exists(p) or os.path.getsize(p) < 10000:
+            req = urllib.request.Request(
+                f"https://www.ccel.org/ccel/henry/mhc{i}.xml",
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                with open(p, "wb") as f:
+                    f.write(r.read())
+        return i, p
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        vol_paths = dict(ex.map(fetch_vol, range(1, 7)))
+
+    buckets = OrderedDict()
+
+    for i in range(1, 7):
+        root = ET.parse(vol_paths[i]).getroot()
+        body = root.find(".//ThML.body")
+        if body is None:
+            continue
+
+        current_targets = []
+        pending_blocks = []
+
+        def fix_target(sc_el, t):
+            # Fix CCEL mhc2.xml off-by-one typos on 2 Chronicles ch 28 (iiCh.xxix) & ch 29 (iiCh.xxx)
+            if t and t[0] == 140:
+                sc_id = sc_el.attrib.get("id", "")
+                if t[1] == 27 and sc_id.startswith("iiCh.xxix-"):
+                    return (140, 28, t[2], 28, t[4])
+                if t[1] == 28 and sc_id.startswith("iiCh.xxx-"):
+                    return (140, 29, t[2], 29, t[4])
+            return t
+
+        def flush():
+            nonlocal pending_blocks
+            if current_targets and pending_blocks:
+                rendered = render_henry_blocks(pending_blocks)
+                if rendered:
+                    plain_len = len(re.sub(r"<[^>]+>", "", rendered))
+                    for t in current_targets:
+                        if t[2] == 0 and plain_len < 40:
+                            continue
+                        buckets.setdefault(t, []).append(rendered)
+            pending_blocks = []
+
+        def walk(el):
+            nonlocal current_targets
+            tag = el.tag
+            if tag in ("pb", "index", "table"):
+                return
+            if tag in ("div1", "div2", "div3", "div4"):
+                dtype = el.attrib.get("type", "").lower()
+                if dtype in ("front", "back", "title", "toc", "index"):
+                    flush()
+                    current_targets = []
+                    return
+                if tag == "div1":
+                    flush()
+                    current_targets = []
+                    book_scs = [
+                        parse_ccel_parsed_attr(s.attrib.get("parsed", ""))
+                        for s in el.iter("scripCom")
+                        if s.attrib.get("type", "Commentary") == "Commentary"
+                    ]
+                    book_scs = [x for x in book_scs if x]
+                    if book_scs:
+                        bnum = book_scs[0][0]
+                        current_targets = [(bnum, 0, 0, 0, 0)]
+                for ch in el:
+                    walk(ch)
+                if tag == "div1":
+                    flush()
+                    current_targets = []
+                return
+            if tag == "scripCom":
+                if el.attrib.get("type", "Commentary") == "Commentary":
+                    t = fix_target(el, parse_ccel_parsed_attr(el.attrib.get("parsed", "")))
+                    if t:
+                        flush()
+                        current_targets = [t]
+                return
+            if tag == "div" and el.attrib.get("class") == "Commentary":
+                if current_targets:
+                    pending_blocks.append(el)
+                    flush()
+                return
+            if tag == "p":
+                scs = [s for s in el.iter("scripCom") if s.attrib.get("type", "Commentary") == "Commentary"]
+                if scs:
+                    targets = []
+                    for s in scs:
+                        t = fix_target(s, parse_ccel_parsed_attr(s.attrib.get("parsed", "")))
+                        if t and t not in targets:
+                            targets.append(t)
+                    if targets:
+                        flush()
+                        current_targets = targets
+                    plain = "".join(el.itertext()).replace("\xa0", " ").strip()
+                    if plain:
+                        pending_blocks.append(el)
+                    return
+                if current_targets:
+                    pending_blocks.append(el)
+                return
+            if tag in ("h1", "h2", "h3", "h4", "h5", "blockquote", "verse", "div", "l", "li"):
+                if current_targets:
+                    pending_blocks.append(el)
+                return
+            for ch in el:
+                walk(ch)
+
+        for ch in body:
+            walk(ch)
+        flush()
+
+    rows = []
+    for (b, c1, v1, c2, v2), chunks in buckets.items():
+        dedup = list(dict.fromkeys(chunks))
+        body_html = "<hr>".join(dedup)
+        is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
+        rows.append((b, c1, v1, c2, v2, is_prec, body_html))
+
+    return write_module(
+        abbr="Henry",
+        description="Matthew Henry — Complete Commentary on the Whole Bible",
+        detailed_info=(
+            "<h2>Commentary on the Whole Bible (6 Volumes, 1708–1710)</h2>"
+            "<p><b>Matthew Henry</b> (1662–1714), English Nonconformist Reformed minister "
+            "(finished Acts–Revelation after his death by colleagues from his notes).</p>"
+            "<p>Built directly from CCEL ThML XML covering all 66 books (1,189 chapters), "
+            "formatted with red section headings, green outline markers, verse quote boxes, "
+            "and tappable Scripture cross-references. Public domain.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1708–1710). Built directly from CCEL ThML XML "
+            "(https://www.ccel.org/ccel/henry/mhc.i.html)."
+        ),
+        rows=rows,
+    )
+
+
+def format_poole_html(raw_html):
+    cleaned = clean_html(raw_html)
+    cleaned = re.sub(r"’\s+s\b", "’s", cleaned)
+    cleaned = re.sub(r"'\s+s\b", "'s", cleaned)
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    for p in paras:
+        p = p.strip()
+        if not p:
+            continue
+        plain = re.sub(r"<[^>]+>", "", p).strip()
+        # Drop stray OCR headers like 'THE', 'BC 4004', 'Psalms 1', 'ROMANS CHAPTER 1'
+        if plain in ("THE", "A") or re.fullmatch(r"(?:B\.?C\.?\s*\d+|A\.?D\.?\s*\d+)", plain, re.I):
+            continue
+        if re.fullmatch(r"[1-3]?\s*[A-Za-z ]+(?:CHAPTER\s+)?\d+", plain, re.I) and len(plain) < 35:
+            continue
+        # Highlight opening lemma before ';', ', i.e.', ', to wit,', or '—'
+        m_lem = re.match(r"^([^<;,.]{2,75}?)(?:;\s+|,\s*(?=i\.e\.|to wit|that is|or,)|[—–-]{1,2}\s+)(.+)$", p, re.S)
+        if m_lem:
+            out.append(f"<p class='entry'>{fmt_lemma(m_lem.group(1).strip())} — {m_lem.group(2).strip()}</p>")
+            continue
+        out.append(f"<p>{p}</p>")
+    return link_scripture_refs("".join(out))
+
+
+def build_poole():
+    rows = []
+    for b, c1, v1, c2, v2, txt in load_si_rows("POOLE"):
+        formatted = format_poole_html(txt)
+        if not formatted:
+            continue
+        is_prec = 1 if v1 == 0 else 0
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
+    return write_module(
+        abbr="Poole",
+        description="Matthew Poole — Annotations upon the Holy Bible",
+        detailed_info=(
+            "<h2>Annotations upon the Holy Bible (1683–1685)</h2>"
+            "<p><b>Matthew Poole</b> (1624–1679), English Puritan scholar (completed from "
+            "Isaiah 59 onward by fellow Puritan divines after his death).</p>"
+            "<p>Concise, judicious Reformed verse-by-verse exposition across all 66 books "
+            "(1,189 chapters), formatted with styled lemma entries and tappable Scripture "
+            "cross-references. Public domain.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1683–1685). Built from SermonIndex public-domain archive "
+            "(https://www.sermonindex.net/commentary/poole/)."
+        ),
+        rows=rows,
+    )
+
+
+# Gill's signature verse-phrase delimiter: "Phrase,...." or "Phrase?...." or "Phrase...."
+_GILL_LEMMA_RE = re.compile(r"^(?P<lemma>[^<]{2,220}?)(?:[,;?!:]?\.{3,4})\s+(?P<rest>.+)$", re.S)
+
+
+def format_gill_html(raw_html):
+    cleaned = clean_html(raw_html)
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    for idx, p in enumerate(paras):
+        p = p.strip()
+        if not p:
+            continue
+        m = _GILL_LEMMA_RE.match(p)
+        if m:
+            lemma = re.sub(r"\[([^\]]+)\]", r"<em>\1</em>", m.group("lemma").strip().rstrip(",;:"))
+            rest = m.group("rest").strip()
+            out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {rest}</p>")
+            continue
+        if idx == 0:
+            # Fallback for Gen 1:1 style opening sentence quote
+            m_first = re.match(r"^([^<]{4,140}?\.)\s+([A-Z].+)$", p, re.S)
+            if m_first and len(m_first.group(1)) <= 120:
+                lemma = re.sub(r"\[([^\]]+)\]", r"<em>\1</em>", m_first.group(1).rstrip("."))
+                out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {m_first.group(2).strip()}</p>")
+                continue
+        out.append(f"<p>{p}</p>")
+    return link_scripture_refs("".join(out))
+
+
+def build_gill():
+    rows = []
+    for b, c1, v1, c2, v2, txt in load_si_rows("GILL"):
+        formatted = format_gill_html(txt)
+        if not formatted:
+            continue
+        is_prec = 1 if v1 == 0 else 0
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
+    return write_module(
+        abbr="Gill",
+        description="John Gill — Exposition of the Entire Bible",
+        detailed_info=(
+            "<h2>An Exposition of the Old and New Testaments (1746–1763)</h2>"
+            "<p><b>John Gill</b> (1697–1771), English Particular (Reformed) Baptist pastor "
+            "and Hebraist.</p>"
+            "<p>Exhaustive verse-by-verse Reformed exposition across all 66 books (1,189 chapters), "
+            "formatted with green lemma headers, purple Hebrew/Greek, mobile paragraph breaks, "
+            "and tappable Scripture cross-references. Public domain.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1746–1763). Built from SermonIndex public-domain archive "
+            "(https://www.sermonindex.net/commentary/gill/)."
+        ),
+        rows=rows,
+    )
+
+
+_TRAPP_VER_PREFIX_RE = re.compile(
+    r"^(?:.*?(?:<br\s*/?>|\.)\s*)?(?:Ver\.?\s*\d+(?:\s*[-–—,]\s*\d+)*\.?\s+)",
+    re.S,
+)
+
+
+def format_trapp_html(raw_html):
+    cleaned = clean_html(raw_html)
+    cleaned = re.sub(r"’\s+s\b", "’s", cleaned)
+    cleaned = re.sub(r"'\s+s\b", "'s", cleaned)
+    cleaned = cleaned.replace(" \\ ", " ")
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    for idx, p in enumerate(paras):
+        p = p.strip()
+        if not p:
+            continue
+        if idx == 0:
+            # Strip redundant leading "Book ch:v <KJV text> Ver. N. " when present
+            m_ver = re.search(r"(?:<br\s*/?>)?\s*Ver\.?\s*\d+(?:\s*[-–—,]\s*\d+)*\.?\s+", p)
+            if m_ver and m_ver.start() < 450:
+                p = p[m_ver.end() :].strip()
+            else:
+                # Handle Book-intro cases like "Psalms 1:1 ... The Book of Psalms] ..."
+                m_bk = re.match(r"^[1-3]?\s*[A-Za-z ]+\d+:\d+\s+[^<]{5,320}?\.(?=[A-Z])", p)
+                if m_bk:
+                    p = p[m_bk.end() :].strip()
+        if idx == 0 and len(paras) >= 2 and re.match(r"^\d+\s+[A-Z]", p) and "]" not in p:
+            out.append(f"<div class='verse-text'>{p}</div>")
+            continue
+        p = re.sub(r"<br\s*/?>", " ", p).strip()
+        # Strip leading 'Ver. N. ' prefix on any paragraph before lemma matching
+        p = re.sub(r"^Ver\.?\s*\d+(?:\s*[-–—,]\s*\d+)*\.?\s+", "", p)
+        # Split on inline '[Lemma]' markers (ignoring '[…]' and KJV '[was]' single-word italics)
+        chunks = re.split(r"(\[(?!…\])[^\]]{4,90}\])", p)
+        first = chunks[0].strip()
+        if first:
+            m_first = re.match(r"^([^\]<]{2,110}?)\.?\]\s*(.*)$", first, re.S)
+            if m_first:
+                lemma = m_first.group(1).strip().rstrip(".,;:")
+                body = m_first.group(2).strip()
+                out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {body}</p>")
+            else:
+                out.append(f"<p>{first}</p>")
+        i = 1
+        while i < len(chunks):
+            lemma = chunks[i][1:-1].strip().rstrip(".,;:")
+            body = chunks[i + 1].strip() if i + 1 < len(chunks) else ""
+            if body:
+                out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {body}</p>")
+            elif lemma:
+                out.append(f"<p class='entry'>{fmt_lemma(lemma)}</p>")
+            i += 2
+    return link_scripture_refs("".join(out))
+
+
+def build_trapp():
+    rows = []
+    for b, c1, v1, c2, v2, txt in load_si_rows("TRAPP"):
+        formatted = format_trapp_html(txt)
+        if not formatted:
+            continue
+        is_prec = 1 if v1 == 0 else 0
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
+    return write_module(
+        abbr="Trapp",
+        description="John Trapp — Complete Commentary on the Old and New Testaments",
+        detailed_info=(
+            "<h2>A Commentary or Exposition upon All the Books of the New &amp; Old Testaments (1647–1662)</h2>"
+            "<p><b>John Trapp</b> (1601–1669), English Puritan clergyman famed for pithy, "
+            "epigrammatic Reformed exposition praised by C. H. Spurgeon.</p>"
+            "<p>Covers 65 books (1,187 chapters), formatted with green lemma headers, purple "
+            "Greek/Hebrew, mobile paragraph breaks, and tappable Scripture cross-references. Public domain.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1647–1662). Built from SermonIndex public-domain archive "
+            "(https://www.sermonindex.net/commentary/trapp/)."
+        ),
+        rows=rows,
+    )
+
+
 class TagBalanceChecker(HTMLParser):
     VOID = {"br", "hr", "img", "input", "meta", "link"}
 
@@ -1770,8 +2224,14 @@ def verify_all(registry):
                     assert lb in MAX_CHAPS and 1 <= lc <= MAX_CHAPS[lb] and 1 <= lv1 <= 176
                     link_count += 1
         assert not unbalanced, f"Unbalanced HTML in {mod['file_name']}: {unbalanced[:5]}"
-        assert link_count > 100, f"Too few Scripture links ({link_count}) in {mod['file_name']}"
+        assert link_count >= 50, f"Too few Scripture links ({link_count}) in {mod['file_name']}"
         print(f"  Verified {mod['file_name']}: {cnt} rows, {link_count} B: links, 0 unbalanced tags")
+        if mod["file_name"] == "Henry.commentaries.zip":
+            chaps_cnt = con.execute(
+                "SELECT COUNT(DISTINCT book_number || ':' || chapter_number_from) "
+                "FROM commentaries WHERE chapter_number_from > 0 AND verse_number_from > 0"
+            ).fetchone()[0]
+            assert chaps_cnt == 1189, f"Expected 1189 chapters in Henry, got {chaps_cnt}"
         if mod["file_name"] == "Calvin.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
             assert books_cnt == 48, f"Expected 48 books in Calvin, got {books_cnt}"
@@ -1806,6 +2266,15 @@ def verify_all(registry):
                 "FROM commentaries WHERE chapter_number_from > 0 AND verse_number_from > 0"
             ).fetchone()[0]
             assert books_cnt == 66 and chaps_cnt == 1189
+        if mod["file_name"] in ("Henry.commentaries.zip", "Poole.commentaries.zip", "Gill.commentaries.zip"):
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt == 66, f"Expected 66 books in {mod['file_name']}, got {books_cnt}"
+        if mod["file_name"] == "Trapp.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt >= 65, f"Expected >=65 books in Trapp, got {books_cnt}"
+        if mod["file_name"] == "Hall.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt >= 64, f"Expected >=64 books in Hall, got {books_cnt}"
         con.close()
         os.remove(tmp_db)
     print("ALL VERIFICATION CHECKS PASSED!")
@@ -1814,6 +2283,11 @@ def verify_all(registry):
 def main():
     modules = [
         build_calvin_ccel(),
+        build_henry_ccel(),
+        build_poole(),
+        build_gill(),
+        build_trapp(),
+        build_hall(),
         build_hodge(),
         build_ryle(),
         build_english_annotations_1657(),

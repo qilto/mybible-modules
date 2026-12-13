@@ -18,6 +18,11 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 | Module | Work | Coverage | Entries | License / Source |
 |---|---|---|---|---|
 | `Calvin` | **John Calvin** — *Complete Commentaries* (45 vols, Calvin Translation Society) | 48 books (all 912 ch Calvin wrote) | 13,765 | Public domain ([CCEL ThML XML](https://www.ccel.org/ccel/calvin/commentaries.html)) |
+| `Henry` | **Matthew Henry** — *Complete Commentary on the Whole Bible* (6 vols, 1708–1710) | 66 books (all 1,189 ch) | 4,327 | Public domain ([CCEL ThML XML](https://www.ccel.org/ccel/henry/mhc.i.html)) |
+| `Poole` | **Matthew Poole** — *Annotations upon the Holy Bible* (1683–1685) | 66 books (all 1,189 ch) | 26,014 | Public domain |
+| `Gill` | **John Gill** — *Exposition of the Entire Bible* (1746–1763) | 66 books (all 1,189 ch) | 32,139 | Public domain |
+| `Trapp` | **John Trapp** — *Complete Commentary on the Old and New Testaments* (1647–1662) | 65 books (1,187 ch) | 27,584 | Public domain |
+| `Hall` | **Bishop Joseph Hall** — *Explication of Hard Texts of Scripture* (1633) | 64 books | 7,065 | Public domain |
 | `Hodge-c` | **Charles Hodge** — *Commentaries on Romans, 1 Corinthians & Ephesians* (1856–1864) | 3 books (Rom, 1 Cor, Eph) | 842 | Public domain |
 | `Ryle-c` | **J.C. Ryle** — *Expository Thoughts on the Gospels* (1856–1873) | 4 books (All 89 chapters: Matt–John) | 415 | Public domain ([Logia](https://github.com/jdegreef/logia)/CCEL + PD editions) |
 | `EngAnn1657-c` | **1657 English (Westminster) Annotations (3rd Ed.)** — *Annotations upon All the Books of the Old and New Testament* | 66 books (all 1,189 ch) | 27,252 | Public domain ([Berith Press](https://www.berithpress.com/annotations)) |
