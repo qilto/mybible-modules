@@ -52,12 +52,12 @@ MAX_CHAPS = {num: chaps for num, _, _, chaps in BOOKS}
 
 # Theme-aware CSS (MyBible substitutes %COLOR_*% for active Light/Dark/Sepia theme)
 # Theme-aware 5-color CSS (MyBible substitutes %COLOR_*% for Light/Dark/Sepia themes)
+# Flush-left uniform margins across all paragraphs (no jagged left-padding shifts)
 DEFAULT_HTML_STYLE = (
     "body{line-height:1.58;}"
-    "p{margin:0.48em 0;}"
-    "p.entry{margin:0.8em 0 0.5em 0;padding-left:0.55em;border-left:3px solid %COLOR_GREEN%;}"
-    "p.commentary_header{margin:1.0em 0 0.45em 0;padding:0.15em 0 0.15em 0.5em;"
-    "border-left:4px solid %COLOR_RED%;font-size:1.12em;color:%COLOR_RED%;}"
+    "p{margin:0.48em 0;padding-left:0;margin-left:0;}"
+    "p.entry{margin:0.85em 0 0.48em 0;padding-left:0;margin-left:0;}"
+    "p.commentary_header{margin:1.0em 0 0.45em 0;padding:0;font-size:1.12em;color:%COLOR_RED%;}"
     "a.commentary_header{color:%COLOR_RED%;font-weight:bold;text-decoration:none;}"
     "p.break_between_articles{border-top:1px solid %COLOR_GREY%;margin:1.05em 0 0.65em 0;height:1px;}"
     "h4{margin:0.95em 0 0.4em 0;font-size:1.05em;color:%COLOR_RED%;"
@@ -414,7 +414,29 @@ def normalize_small_caps_start(text):
     return text
 
 
-def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFAULT_HTML_STYLE):
+def expand_ranges_with_fragments(rows):
+    """Expand multi-verse passage rows (v1 < v2) into per-verse rows backed by content_fragments.
+
+    Ensures MyBible shows the commentary on every individual verse (inline links & Verse mode)
+    without duplicating passage text in the SQLite file.
+    """
+    fragments = OrderedDict()
+    out_rows = []
+    for b, c1, v1, c2, v2, _is_prec, txt in rows:
+        if v1 > 0 and c1 == c2 and v2 > v1 and (v2 - v1) <= 176:
+            fid = f"p_{b}_{c1}_{v1}_{v2}"
+            range_label = f"{NUM_TO_SHORT[b]} {c1}:{v1}–{v2}"
+            frag_html = f"<p><b><font color='%COLOR_RED%'>{range_label}</font></b></p>" + txt
+            fragments[fid] = frag_html
+            inc = f"<!-- INCLUDE({fid}) TEXTUAL(true) -->"
+            for v in range(v1, v2 + 1):
+                out_rows.append((b, c1, v, c1, v, 0, inc))
+        else:
+            out_rows.append((b, c1, v1, c2, v2, 0, txt))
+    return out_rows, fragments
+
+
+def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFAULT_HTML_STYLE, fragments=None):
     os.makedirs(MOD_DIR, exist_ok=True)
     db_name = f"{abbr}.commentaries.SQLite3"
     zip_name = f"{abbr}.commentaries.zip"
@@ -446,7 +468,7 @@ def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFA
         ("origin", origin),
         (
             "history_of_changes",
-            f"({UPDATE_DATE}) Improved mobile typography, lemma headers, and tappable Bible cross-reference links.\n"
+            f"({UPDATE_DATE}) Fixed per-verse lookup on passage commentaries and unified paragraph margins.\n"
             f"({UPDATE_DATE}) Initial release.",
         ),
         ("is_footnotes", "false"),
@@ -460,9 +482,17 @@ def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFA
         [(b, NUM_TO_SHORT[b]) for b in present_books],
     )
 
+    if fragments:
+        cur.execute("CREATE TABLE content_fragments (id TEXT, fragment TEXT)")
+        cur.executemany(
+            "INSERT INTO content_fragments (id, fragment) VALUES (?, ?)",
+            [(fid, postprocess_article(fhtml)) for fid, fhtml in fragments.items()],
+        )
+        cur.execute("CREATE UNIQUE INDEX content_fragments_index ON content_fragments (id)")
+
     rows_sorted = sorted(rows, key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     rows_processed = [
-        (b, c1, v1, c2, v2, is_prec, postprocess_article(txt))
+        (b, c1, v1, c2, v2, is_prec, txt if txt.startswith("<!-- INCLUDE(") else postprocess_article(txt))
         for (b, c1, v1, c2, v2, is_prec, txt) in rows_sorted
     ]
     cur.executemany(
@@ -634,6 +664,7 @@ def build_ryle():
         is_prec = 1 if (c2 > c1 or v2 > v1) else 0
         rows.append((b, c1, v1, c2, v2, is_prec, formatted))
 
+    expanded_rows, fragments = expand_ranges_with_fragments(rows)
     return write_module(
         abbr="Ryle-c",
         description="J.C. Ryle — Expository Thoughts on the Gospels",
@@ -650,7 +681,8 @@ def build_ryle():
             f"{UPDATE_DATE} Public domain (1856–1873). Matthew from https://github.com/jdegreef/logia "
             "(CC0 data / CCEL PD text); Mark, Luke, John from https://www.sermonindex.net/commentary/ryle-expository-thoughts/."
         ),
-        rows=rows,
+        rows=expanded_rows,
+        fragments=fragments,
     )
 
 
@@ -1931,6 +1963,7 @@ def build_henry_ccel():
         is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
         rows.append((b, c1, v1, c2, v2, is_prec, body_html))
 
+    expanded_rows, fragments = expand_ranges_with_fragments(rows)
     return write_module(
         abbr="Henry",
         description="Matthew Henry — Complete Commentary on the Whole Bible",
@@ -1946,7 +1979,8 @@ def build_henry_ccel():
             f"{UPDATE_DATE} Public domain (1708–1710). Built directly from CCEL ThML XML "
             "(https://www.ccel.org/ccel/henry/mhc.i.html)."
         ),
-        rows=rows,
+        rows=expanded_rows,
+        fragments=fragments,
     )
 
 
@@ -2209,12 +2243,32 @@ def verify_all(registry):
         assert bad_md == 0, f"Markdown image left in {mod['file_name']}"
         bad_amp = con.execute("SELECT COUNT(*) FROM commentaries WHERE text LIKE '%&amp;amp;%'").fetchone()[0]
         assert bad_amp == 0, f"Double-escaped amp in {mod['file_name']}"
-        # Verify B: links and strict HTML tag balance
+        # Verify B: links and strict HTML tag balance (including content_fragments if present)
         link_count = 0
         unbalanced = []
+        has_frags = con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='content_fragments'"
+        ).fetchone()
+        frag_map = {}
+        if has_frags:
+            for fid, fhtml in con.execute("SELECT id, fragment FROM content_fragments"):
+                frag_map[fid] = fhtml
+                errs = check_balanced_html(fhtml)
+                if errs:
+                    unbalanced.append(("frag", fid, 0, errs[:2]))
+                if "href='B:" in fhtml:
+                    for m in link_re.finditer(fhtml):
+                        lb, lc, lv1 = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                        assert lb in MAX_CHAPS and 1 <= lc <= MAX_CHAPS[lb] and 1 <= lv1 <= 176
+                        link_count += 1
+        inc_re = re.compile(r"^<!-- INCLUDE\(([^)]+)\) TEXTUAL\(true\) -->$")
         for b, c, v, txt in con.execute(
             "SELECT book_number, chapter_number_from, verse_number_from, text FROM commentaries"
         ):
+            m_inc = inc_re.match(txt)
+            if m_inc:
+                assert m_inc.group(1) in frag_map, f"Missing fragment {m_inc.group(1)} in {mod['file_name']}"
+                continue
             errs = check_balanced_html(txt)
             if errs:
                 unbalanced.append((b, c, v, errs[:2]))
@@ -2225,13 +2279,14 @@ def verify_all(registry):
                     link_count += 1
         assert not unbalanced, f"Unbalanced HTML in {mod['file_name']}: {unbalanced[:5]}"
         assert link_count >= 50, f"Too few Scripture links ({link_count}) in {mod['file_name']}"
-        print(f"  Verified {mod['file_name']}: {cnt} rows, {link_count} B: links, 0 unbalanced tags")
+        print(f"  Verified {mod['file_name']}: {cnt} rows ({len(frag_map)} frags), {link_count} B: links, 0 unbalanced tags")
         if mod["file_name"] == "Henry.commentaries.zip":
             chaps_cnt = con.execute(
                 "SELECT COUNT(DISTINCT book_number || ':' || chapter_number_from) "
                 "FROM commentaries WHERE chapter_number_from > 0 AND verse_number_from > 0"
             ).fetchone()[0]
             assert chaps_cnt == 1189, f"Expected 1189 chapters in Henry, got {chaps_cnt}"
+            assert cnt > 30000, f"Expected per-verse rows in Henry (>30000), got {cnt}"
         if mod["file_name"] == "Calvin.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
             assert books_cnt == 48, f"Expected 48 books in Calvin, got {books_cnt}"
