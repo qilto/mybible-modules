@@ -5,7 +5,6 @@ import concurrent.futures
 import glob
 import html
 from html.parser import HTMLParser
-import io
 import json
 import os
 import re
@@ -25,36 +24,209 @@ OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 MOD_DIR = os.path.join(OUT_DIR, "modules")
 CACHE_DIR = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/mybible_build_cache"
 
-# Official MyBible PalmBible+ book numbers (66 canonical books)
+# Official MyBible PalmBible+ book numbers: (book_number, usfm, short_name, max_chapters)
 BOOKS = [
-    (10, "GEN", "Gen"), (20, "EXO", "Exo"), (30, "LEV", "Lev"), (40, "NUM", "Num"),
-    (50, "DEU", "Deu"), (60, "JOS", "Josh"), (70, "JDG", "Judg"), (80, "RUT", "Ruth"),
-    (90, "1SA", "1Sam"), (100, "2SA", "2Sam"), (110, "1KI", "1Kin"), (120, "2KI", "2Kin"),
-    (130, "1CH", "1Chr"), (140, "2CH", "2Chr"), (150, "EZR", "Ezr"), (160, "NEH", "Neh"),
-    (190, "EST", "Esth"), (220, "JOB", "Job"), (230, "PSA", "Ps"), (240, "PRO", "Prov"),
-    (250, "ECC", "Eccl"), (260, "SNG", "Song"), (290, "ISA", "Isa"), (300, "JER", "Jer"),
-    (310, "LAM", "Lam"), (330, "EZK", "Ezek"), (340, "DAN", "Dan"), (350, "HOS", "Hos"),
-    (360, "JOL", "Joel"), (370, "AMO", "Am"), (380, "OBA", "Oba"), (390, "JON", "Jona"),
-    (400, "MIC", "Mic"), (410, "NAM", "Nah"), (420, "HAB", "Hab"), (430, "ZEP", "Zeph"),
-    (440, "HAG", "Hag"), (450, "ZEC", "Zech"), (460, "MAL", "Mal"),
-    (470, "MAT", "Mat"), (480, "MRK", "Mar"), (490, "LUK", "Luk"), (500, "JHN", "John"),
-    (510, "ACT", "Acts"), (520, "ROM", "Rom"), (530, "1CO", "1Cor"), (540, "2CO", "2Cor"),
-    (550, "GAL", "Gal"), (560, "EPH", "Eph"), (570, "PHP", "Phil"), (580, "COL", "Col"),
-    (590, "1TH", "1Ths"), (600, "2TH", "2Ths"), (610, "1TI", "1Tim"), (620, "2TI", "2Tim"),
-    (630, "TIT", "Tit"), (640, "PHM", "Phlm"), (650, "HEB", "Heb"), (660, "JAS", "Jam"),
-    (670, "1PE", "1Pet"), (680, "2PE", "2Pet"), (690, "1JN", "1Jn"), (700, "2JN", "2Jn"),
-    (710, "3JN", "3Jn"), (720, "JUD", "Jud"), (730, "REV", "Rev"),
+    (10, "GEN", "Gen", 50), (20, "EXO", "Exo", 40), (30, "LEV", "Lev", 27), (40, "NUM", "Num", 36),
+    (50, "DEU", "Deu", 34), (60, "JOS", "Josh", 24), (70, "JDG", "Judg", 21), (80, "RUT", "Ruth", 4),
+    (90, "1SA", "1Sam", 31), (100, "2SA", "2Sam", 24), (110, "1KI", "1Kin", 22), (120, "2KI", "2Kin", 25),
+    (130, "1CH", "1Chr", 29), (140, "2CH", "2Chr", 36), (150, "EZR", "Ezr", 10), (160, "NEH", "Neh", 13),
+    (190, "EST", "Esth", 10), (220, "JOB", "Job", 42), (230, "PSA", "Ps", 150), (240, "PRO", "Prov", 31),
+    (250, "ECC", "Eccl", 12), (260, "SNG", "Song", 8), (290, "ISA", "Isa", 66), (300, "JER", "Jer", 52),
+    (310, "LAM", "Lam", 5), (330, "EZK", "Ezek", 48), (340, "DAN", "Dan", 12), (350, "HOS", "Hos", 14),
+    (360, "JOL", "Joel", 3), (370, "AMO", "Am", 9), (380, "OBA", "Oba", 1), (390, "JON", "Jona", 4),
+    (400, "MIC", "Mic", 7), (410, "NAM", "Nah", 3), (420, "HAB", "Hab", 3), (430, "ZEP", "Zeph", 3),
+    (440, "HAG", "Hag", 2), (450, "ZEC", "Zech", 14), (460, "MAL", "Mal", 4),
+    (470, "MAT", "Mat", 28), (480, "MRK", "Mar", 16), (490, "LUK", "Luk", 24), (500, "JHN", "John", 21),
+    (510, "ACT", "Acts", 28), (520, "ROM", "Rom", 16), (530, "1CO", "1Cor", 16), (540, "2CO", "2Cor", 13),
+    (550, "GAL", "Gal", 6), (560, "EPH", "Eph", 6), (570, "PHP", "Phil", 4), (580, "COL", "Col", 4),
+    (590, "1TH", "1Ths", 5), (600, "2TH", "2Ths", 3), (610, "1TI", "1Tim", 6), (620, "2TI", "2Tim", 4),
+    (630, "TIT", "Tit", 3), (640, "PHM", "Phlm", 1), (650, "HEB", "Heb", 13), (660, "JAS", "Jam", 5),
+    (670, "1PE", "1Pet", 5), (680, "2PE", "2Pet", 3), (690, "1JN", "1Jn", 5), (700, "2JN", "2Jn", 1),
+    (710, "3JN", "3Jn", 1), (720, "JUD", "Jud", 1), (730, "REV", "Rev", 22),
 ]
-USFM_TO_NUM = {code: num for num, code, _ in BOOKS}
-# Alternate USFM IDs used in some files
+USFM_TO_NUM = {code: num for num, code, _, _ in BOOKS}
 USFM_TO_NUM.update({"SOS": 260, "NAH": 410, "SOL": 260, "EZE": 330, "JOE": 360, "PHL": 570})
-NUM_TO_SHORT = {num: short for num, _, short in BOOKS}
+NUM_TO_SHORT = {num: short for num, _, short, _ in BOOKS}
+MAX_CHAPS = {num: chaps for num, _, _, chaps in BOOKS}
 
+# Theme-aware CSS (MyBible substitutes %COLOR_*% for active Light/Dark/Sepia theme)
 DEFAULT_HTML_STYLE = (
-    "p{margin-top:0.35em;margin-bottom:0.45em;}"
-    "h4{margin-top:0.5em;margin-bottom:0.3em;color:%COLOR_BLUE%;}"
-    ".dutch-note{color:%COLOR_GREY%;}"
+    "body{line-height:1.55;}"
+    "p{margin:0.45em 0;}"
+    "p.entry{margin:0.65em 0 0.55em 0;}"
+    "h4{margin:0.85em 0 0.35em 0;font-size:1.03em;color:%COLOR_BLUE%;"
+    "border-bottom:1px solid %COLOR_GREY%;padding-bottom:0.15em;}"
+    ".lemma{font-weight:bold;color:%COLOR_BLUE%;}"
+    ".verse-text{margin:0.25em 0 0.7em 0;padding:0.45em 0.7em;"
+    "border-left:3px solid %COLOR_BLUE%;font-style:italic;color:%COLOR_GREY%;}"
+    ".lang{font-style:italic;color:%COLOR_PURPLE%;}"
+    "hr{border:0;border-top:1px solid %COLOR_GREY%;margin:0.8em 0;}"
+    "a{color:%COLOR_BLUE%;text-decoration:none;}"
 )
+
+# Scripture cross-reference aliases -> MyBible book_number
+BOOK_ALIASES = {
+    "Genesis": 10, "Gen": 10,
+    "Exodus": 20, "Exod": 20, "Exo": 20,
+    "Leviticus": 30, "Levit": 30, "Lev": 30,
+    "Numbers": 40, "Numb": 40, "Num": 40,
+    "Deuteronomy": 50, "Deut": 50, "Deu": 50,
+    "Joshua": 60, "Josh": 60,
+    "Judges": 70, "Judg": 70,
+    "Ruth": 80,
+    "1 Samuel": 90, "1 Sam": 90, "1Sam": 90, "I Samuel": 90, "I Sam": 90,
+    "2 Samuel": 100, "2 Sam": 100, "2Sam": 100, "II Samuel": 100, "II Sam": 100,
+    "1 Kings": 110, "1 King": 110, "1 Kin": 110, "1Kings": 110, "I Kings": 110, "I King": 110,
+    "2 Kings": 120, "2 King": 120, "2 Kin": 120, "2Kings": 120, "II Kings": 120, "II King": 120,
+    "1 Chronicles": 130, "1 Chron": 130, "1 Chr": 130, "1Chro": 130, "I Chron": 130, "I Chr": 130,
+    "2 Chronicles": 140, "2 Chron": 140, "2 Chr": 140, "2Chro": 140, "II Chron": 140, "II Chr": 140,
+    "Ezra": 150,
+    "Nehemiah": 160, "Nehem": 160, "Neh": 160,
+    "Esther": 190, "Esth": 190, "Est": 190,
+    "Job": 220,
+    "Psalms": 230, "Psalm": 230, "Psal": 230, "Psa": 230, "Ps": 230,
+    "Proverbs": 240, "Prov": 240, "Pro": 240,
+    "Ecclesiastes": 250, "Eccles": 250, "Eccl": 250,
+    "Song of Solomon": 260, "Canticles": 260, "Cant": 260, "Song": 260,
+    "Isaiah": 290, "Isai": 290, "Isa": 290, "Esay": 290, "Esa": 290,
+    "Jeremiah": 300, "Jerem": 300, "Jer": 300,
+    "Lamentations": 310, "Lam": 310,
+    "Ezekiel": 330, "Ezek": 330, "Eze": 330,
+    "Daniel": 340, "Dan": 340,
+    "Hosea": 350, "Hos": 350,
+    "Joel": 360,
+    "Amos": 370,
+    "Obadiah": 380, "Obad": 380,
+    "Jonah": 390, "Jon": 390,
+    "Micah": 400, "Mic": 400,
+    "Nahum": 410, "Nah": 410,
+    "Habakkuk": 420, "Hab": 420,
+    "Zephaniah": 430, "Zeph": 430,
+    "Haggai": 440, "Hag": 440,
+    "Zechariah": 450, "Zech": 450, "Zach": 450,
+    "Malachi": 460, "Mal": 460,
+    "Matthew": 470, "Matth": 470, "Matt": 470, "Mat": 470,
+    "Mark": 480, "Mar": 480,
+    "Luke": 490, "Luk": 490,
+    "John": 500, "Joh": 500,
+    "Acts": 510, "Act": 510,
+    "Romans": 520, "Rom": 520,
+    "1 Corinthians": 530, "1 Corinth": 530, "1 Cor": 530, "1Cor": 530, "I Cor": 530,
+    "2 Corinthians": 540, "2 Corinth": 540, "2 Cor": 540, "2Cor": 540, "II Cor": 540,
+    "Galatians": 550, "Gal": 550,
+    "Ephesians": 560, "Ephes": 560, "Eph": 560,
+    "Philippians": 570, "Phil": 570,
+    "Colossians": 580, "Col": 580,
+    "1 Thessalonians": 590, "1 Thess": 590, "1 Thes": 590, "1Thess": 590,
+    "2 Thessalonians": 600, "2 Thess": 600, "2 Thes": 600, "2Thess": 600,
+    "1 Timothy": 610, "1 Tim": 610, "1Tim": 610,
+    "2 Timothy": 620, "2 Tim": 620, "2Tim": 620,
+    "Titus": 630, "Tit": 630,
+    "Philemon": 640, "Philem": 640, "Phlm": 640,
+    "Hebrews": 650, "Hebr": 650, "Heb": 650,
+    "James": 660, "Jam": 660, "Jas": 660,
+    "1 Peter": 670, "1 Pet": 670, "1Pet": 670,
+    "2 Peter": 680, "2 Pet": 680, "2Pet": 680,
+    "1 John": 690, "1 Joh": 690, "1John": 690,
+    "2 John": 700, "2 Joh": 700, "2John": 700,
+    "3 John": 710, "3 Joh": 710, "3John": 710,
+    "Jude": 720,
+    "Revelation": 730, "Revel": 730, "Rev": 730, "Apoc": 730,
+}
+
+ROMAN_MAP = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+
+
+def parse_roman_or_int(s):
+    if s.isdigit():
+        return int(s)
+    if not re.fullmatch(r"[IVXLCDM]+", s, re.I):
+        return 0
+    total, prev = 0, 0
+    for ch in reversed(s.upper()):
+        val = ROMAN_MAP.get(ch, 0)
+        total += -val if val < prev else val
+        prev = val
+    return total
+
+
+# Sort longest alias first so '1 Corinthians' matches before '1 Cor'
+_ALIAS_ALT = "|".join(re.escape(k) for k in sorted(BOOK_ALIASES.keys(), key=len, reverse=True))
+# Matches e.g.: Gen. 1:1, Psal. 33.9, 1 Cor. 15:3-4, John 13, 16, 2 Pet. iii. 5, Rom. i. 19
+SCRIPTURE_REF_RE = re.compile(
+    rf"\b(?P<book>{_ALIAS_ALT})\.?\s+"
+    rf"(?:"
+    rf"(?P<ch_a>\d+)\s*(?:[:.]|,\s*)\s*(?P<v1_a>\d+)(?:\s*[-–—]\s*(?P<v2_a>\d+))?"
+    rf"|"
+    rf"(?P<ch_r>[ivxlc]+)\.\s*(?P<v1_r>\d+)(?:\s*[-–—]\s*(?P<v2_r>\d+))?"
+    rf")\b"
+)
+_TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
+
+
+def link_scripture_refs(html_str):
+    """Turn Bible references in text nodes into native MyBible B: hyperlinks."""
+    parts = _TAG_SPLIT_RE.split(html_str)
+    in_anchor = False
+    out = []
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("<"):
+            low = part.lower()
+            if low.startswith("<a ") or low == "<a>":
+                in_anchor = True
+            elif low.startswith("</a"):
+                in_anchor = False
+            out.append(part)
+            continue
+        if in_anchor:
+            out.append(part)
+            continue
+
+        def _repl(m):
+            bnum = BOOK_ALIASES.get(m.group("book"))
+            if not bnum:
+                return m.group(0)
+            if m.group("ch_a"):
+                ch = int(m.group("ch_a"))
+                v1 = int(m.group("v1_a"))
+                v2 = int(m.group("v2_a")) if m.group("v2_a") else None
+            else:
+                ch = parse_roman_or_int(m.group("ch_r"))
+                v1 = int(m.group("v1_r"))
+                v2 = int(m.group("v2_r")) if m.group("v2_r") else None
+            if ch < 1 or ch > MAX_CHAPS[bnum] or v1 < 1 or v1 > 176:
+                return m.group(0)
+            if v2 is not None and v1 < v2 <= 176:
+                target = f"B:{bnum} {ch}:{v1}-{v2}"
+            else:
+                target = f"B:{bnum} {ch}:{v1}"
+            return f"<a href='{target}'>{m.group(0)}</a>"
+
+        out.append(SCRIPTURE_REF_RE.sub(_repl, part))
+    return "".join(out)
+
+
+def style_lang_labels(html_str):
+    """Subtly style linguistic markers (Heb., Greek:, Gr.) in text nodes."""
+    parts = _TAG_SPLIT_RE.split(html_str)
+    in_anchor = False
+    out = []
+    pat = re.compile(r"\b(Heb\.|Greek:|Gr\.)")
+    for part in parts:
+        if part.startswith("<"):
+            low = part.lower()
+            if low.startswith("<a "):
+                in_anchor = True
+            elif low.startswith("</a"):
+                in_anchor = False
+            out.append(part)
+        elif in_anchor:
+            out.append(part)
+        else:
+            out.append(pat.sub(r"<span class='lang'>\1</span>", part))
+    return "".join(out)
 
 
 def fetch_cached(url, filename):
@@ -90,18 +262,32 @@ def load_si_rows(code):
 
 
 def clean_html(text):
-    # Remove stray markdown image embeds from OCR
     text = re.sub(r"<p>\s*!\[[^\]]*\]\([^)]*\)\s*</p>", "", text)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
-    # Replace EEBO illegible glyph placeholder with readable ellipsis
     text = text.replace("〈◊〉", "[…]")
-    # Fix double-escaped ampersand
     text = text.replace("&amp;amp;", "&amp;")
-    # Fix known 1645EAB OCR glitch "&lt;&gt;od" -> "God"
     text = text.replace("&lt;&gt;od", "God")
-    # Drop empty paragraphs
     text = re.sub(r"<p>\s*</p>", "", text)
     return text.strip()
+
+
+def normalize_small_caps_start(text):
+    """Fix 17th/19th-c drop-cap opening words like 'THESE verses' or 'THat walketh'."""
+    keep_upper = {"GOD", "LORD", "CHRIST", "JESUS", "PAUL", "JEHOVAH", "SPIRIT", "I", "O"}
+
+    def _fix_word(m):
+        w = m.group(1)
+        if w in keep_upper:
+            return m.group(0)
+        return w[0] + w[1:].lower() + m.group(2)
+
+    # 'THat walketh' -> 'That walketh'
+    text = re.sub(r"^([A-Z]{2})([a-z])", lambda m: m.group(1)[0] + m.group(1)[1].lower() + m.group(2), text)
+    # 'THESE verses' / 'THE Gospel' -> 'These verses' / 'The Gospel'
+    text = re.sub(r"^([A-Z]{2,})(\s+[A-Za-z][a-z])", _fix_word, text)
+    # 'JOHN, after' -> 'John, after'
+    text = re.sub(r"^([A-Z]{2,})(,\s+[a-z])", _fix_word, text)
+    return text
 
 
 def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFAULT_HTML_STYLE):
@@ -134,7 +320,11 @@ def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFA
         ("description", description),
         ("detailed_info", detailed_info),
         ("origin", origin),
-        ("history_of_changes", f"({UPDATE_DATE}) Initial release."),
+        (
+            "history_of_changes",
+            f"({UPDATE_DATE}) Improved mobile typography, lemma headers, and tappable Bible cross-reference links.\n"
+            f"({UPDATE_DATE}) Initial release.",
+        ),
         ("is_footnotes", "false"),
         ("html_style", html_style),
     ]
@@ -146,7 +336,6 @@ def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFA
         [(b, NUM_TO_SHORT[b]) for b in present_books],
     )
 
-    # Sort cleanly by canonical position
     rows_sorted = sorted(rows, key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     cur.executemany(
         "INSERT INTO commentaries "
@@ -174,19 +363,55 @@ def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFA
         "language_code": "en",
         "description": description,
         "update_date": UPDATE_DATE,
-        "update_info": f"({UPDATE_DATE}) Initial release",
+        "update_info": f"({UPDATE_DATE}) Improved typography, lemma headers, and tappable Bible cross-reference links",
     }
+
+
+def format_hodge_html(raw_html):
+    cleaned = clean_html(raw_html)
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    for idx, p in enumerate(paras):
+        p = p.strip()
+        if not p:
+            continue
+        plain = re.sub(r"<[^>]+>", "", p).strip()
+        # Promote short ALL-CAPS section headers (CONTENTS., THE SALUTATION., I. CORINTHIANS., etc.)
+        if len(plain) <= 180 and plain.isupper() and any(c.isalpha() for c in plain):
+            title = plain.rstrip(".").title()
+            out.append(f"<h4>{title}</h4>")
+            continue
+        # On first body paragraph, highlight leading verse lemma before '.—' or '—' or short opening quote
+        if idx == 0:
+            m_dash = re.match(r"^([^<]{3,140}?)\.?[—–-]{1,2}\s*(.+)$", p, re.S)
+            if m_dash:
+                lemma = m_dash.group(1).strip()
+                rest = m_dash.group(2).strip()
+                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {rest}</p>")
+                continue
+            m_sent = re.match(r"^([^<]{3,110}?\.)\s+([A-Z].+)$", p, re.S)
+            if m_sent and len(m_sent.group(1)) <= 90:
+                lemma = m_sent.group(1).rstrip(".")
+                rest = m_sent.group(2).strip()
+                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {rest}</p>")
+                continue
+        out.append(f"<p>{p}</p>")
+    return link_scripture_refs("".join(out))
 
 
 def build_hodge():
     raw = load_si_rows("HODGE")
     rows = []
     for b, c1, v1, c2, v2, txt in raw:
-        cleaned = clean_html(txt)
-        if not cleaned:
+        formatted = format_hodge_html(txt)
+        if not formatted:
             continue
         is_prec = 1 if v1 == 0 else 0
-        rows.append((b, c1, v1, c2, v2, is_prec, cleaned))
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
     return write_module(
         abbr="Hodge-c",
         description="Charles Hodge — Commentaries on Romans, 1 Corinthians & Ephesians",
@@ -195,7 +420,8 @@ def build_hodge():
             "<p><b>Charles Hodge</b> (1797–1878), Princeton Theological Seminary.</p>"
             "<p>Classic Princeton Reformed exegetical commentaries (1856–1864) covering "
             "Romans (16 chapters), 1 Corinthians (16 chapters), and Ephesians (6 chapters).</p>"
-            "<p>Public domain. Packaged for MyBible with cleaned HTML and verse index.</p>"
+            "<p>Public domain. Formatted for MyBible with styled verse lemmas, section headers, "
+            "and tappable Scripture cross-references.</p>"
         ),
         origin=(
             f"{UPDATE_DATE} Built from public-domain texts of Charles Hodge (1856–1864) "
@@ -205,8 +431,46 @@ def build_hodge():
     )
 
 
+def format_ryle_html(raw_html):
+    cleaned = clean_html(raw_html)
+    cleaned = re.sub(
+        r"<p>\((?:The Preface to this Volume|Mr\. Ryle's Preface|Note: Scroll down)[^<]*</p>",
+        "",
+        cleaned,
+    ).strip()
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<(p|h4)>(.*?)</\1>", cleaned, re.S)
+    if not paras:
+        return link_scripture_refs(cleaned)
+    out = []
+    first_p = True
+    for tag, body in paras:
+        body = body.strip()
+        if not body:
+            continue
+        if tag == "h4":
+            out.append(f"<h4>{body}</h4>")
+            continue
+        plain = re.sub(r"<[^>]+>", "", body).strip()
+        if re.fullmatch(r"NOTES\.?(?:\s+[A-Z0-9.,\s:-]+)?", plain, re.I) and len(plain) <= 60:
+            out.append(f"<hr><h4>{plain.rstrip('.').title()}</h4>")
+            continue
+        if first_p:
+            body = normalize_small_caps_start(body)
+            first_p = False
+        # Style Ryle's bracketed textual notes like "[In the beginning.] ..."
+        m_note = re.match(r"^\[([^\]]{2,100})\]\.?\s*(.+)$", body, re.S)
+        if m_note:
+            lemma = m_note.group(1).strip().rstrip(".")
+            rest = m_note.group(2).strip()
+            out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {rest}</p>")
+            continue
+        out.append(f"<p>{body}</p>")
+    return link_scripture_refs("".join(out))
+
+
 def build_ryle():
-    # Matthew (ALL 28 chapters) from Logia CC0/PD dataset (CCEL source)
     mat_path = fetch_cached(
         "https://raw.githubusercontent.com/jdegreef/logia/main/library/comments/ryle-matthew/MAT.json",
         "logia_ryle_MAT.json",
@@ -230,23 +494,18 @@ def build_ryle():
                 para = para.strip()
                 if para:
                     parts.append(f"<p>{html.escape(para)}</p>")
+        formatted = format_ryle_html("".join(parts))
         is_prec = 1 if (c2 > c1 or v2 > v1) else 0
-        rows.append((470, c1, v1, c2, v2, is_prec, "".join(parts)))
+        rows.append((470, c1, v1, c2, v2, is_prec, formatted))
 
-    # Mark (16 ch), Luke (24 ch), John (21 ch) from cleaned SermonIndex PD module
     for b, c1, v1, c2, v2, txt in load_si_rows("RYLE"):
         if b == 470:
-            continue  # Replaced by complete 28-chapter Matthew above
-        cleaned = clean_html(txt)
-        cleaned = re.sub(
-            r'<p>\(The Preface to this Volume can be found below, after "Notes"\.\)</p>',
-            "",
-            cleaned,
-        ).strip()
-        if not cleaned:
+            continue
+        formatted = format_ryle_html(txt)
+        if not formatted:
             continue
         is_prec = 1 if (c2 > c1 or v2 > v1) else 0
-        rows.append((b, c1, v1, c2, v2, is_prec, cleaned))
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
 
     return write_module(
         abbr="Ryle-c",
@@ -257,7 +516,8 @@ def build_ryle():
             "<p>Complete four-Gospel devotional and expository Reformed commentary (1856–1873) "
             "covering all 89 chapters of Matthew, Mark, Luke, and John.</p>"
             "<p>Public domain. Matthew sourced from Logia/CCEL (all 28 chapters); "
-            "Mark, Luke, and John from public-domain editions.</p>"
+            "Mark, Luke, and John from public-domain editions. Formatted with clean section "
+            "dividers and tappable Scripture cross-references.</p>"
         ),
         origin=(
             f"{UPDATE_DATE} Public domain (1856–1873). Matthew from https://github.com/jdegreef/logia "
@@ -336,23 +596,17 @@ BERITH_BOOKS = [
     (730, "revelation", ["revelation"], 22),
 ]
 
-ROMAN_MAP = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 CHAP_RE = re.compile(r"^(?:CHAPTER|CHAP\.?|PSALM|PS\.?)\s+([0-9]+|[IVXLCDM]+)\b\.?$", re.I)
 V_WORD_RE = re.compile(r"^(?:Verse|Verses|Vers\.?|Ver\.?|V\.?)\s*(\d+)(?:\s*[-–—,]\s*(\d+))?\.?\s+", re.I)
 V_CH_RE = re.compile(r"^(\d+):(\d+)(?:\s*[-–—,]\s*(\d+))?\.?\s+")
 V_NUM_RE = re.compile(r"^(\d+)(?:\s*[-–—]\s*(\d+))?\.\s+(?=\{)")
 PAGE_NAV_RE = re.compile(r"^(?:Job|Psalms|Isaiah|Jeremiah)\s+\d+\s*[-–—]\s*\d+$", re.I)
 
-
-def parse_roman_or_int(s):
-    if s.isdigit():
-        return int(s)
-    total, prev = 0, 0
-    for ch in reversed(s.upper()):
-        val = ROMAN_MAP.get(ch, 0)
-        total += -val if val < prev else val
-        prev = val
-    return total
+# Matches leading {lemma} in Berith Press HTML (with arbitrary inline <em>/<i>/<strong>/<b> around/inside braces)
+BERITH_LEMMA_RE = re.compile(
+    r"^(?:<(?:em|i|strong|b)>\s*)*\{(?P<lemma>[^}]{1,450})\}(?:\s*</(?:em|i|strong|b)>)*[.,;:]?\s*(?P<rest>.*)$",
+    re.S,
+)
 
 
 class BerithBlockParser(HTMLParser):
@@ -439,10 +693,24 @@ def strip_leading_prefix_html(bhtml, prefix_plain):
     return stripped or bhtml
 
 
+def format_berith_para(bhtml):
+    """Turn leading '{phrase}' lemma into crisp bold colored span and link refs."""
+    m = BERITH_LEMMA_RE.match(bhtml.strip())
+    if m:
+        lemma_plain = re.sub(r"<[^>]+>", "", m.group("lemma")).strip()
+        rest = m.group("rest").strip()
+        if rest:
+            out = f"<p class='entry'><span class='lemma'>{lemma_plain}</span> — {rest}</p>"
+        else:
+            out = f"<p class='entry'><span class='lemma'>{lemma_plain}</span></p>"
+    else:
+        out = f"<p>{bhtml}</p>"
+    return style_lang_labels(link_scripture_refs(out))
+
+
 def build_english_annotations_1657():
     berith_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/berith_cache"
     os.makedirs(berith_cache, exist_ok=True)
-
     all_slugs = [slug for _, _, slugs, _ in BERITH_BOOKS for slug in slugs]
 
     def fetch_page(slug):
@@ -464,9 +732,9 @@ def build_english_annotations_1657():
         cur_c = 0
         book_intro = []
         chap_intro = []
-        cur_v = None  # (v1, v2)
+        cur_v = None
         cur_v_parts = []
-        verse_buckets = OrderedDict()  # (c, v1, v2) -> list of HTML paragraphs
+        verse_buckets = OrderedDict()
 
         def flush_verse():
             nonlocal cur_v, cur_v_parts
@@ -490,7 +758,6 @@ def build_english_annotations_1657():
                 plain = re.sub(r"<[^>]+>", "", html.unescape(bhtml)).replace("\xa0", " ").strip()
                 if not plain or PAGE_NAV_RE.match(plain):
                     continue
-                # Skip top Squarespace page banner title (e.g. 'Romans', 'Genesis')
                 if tag == "h1" and cur_c == 0 and idx == 0 and plain.lower().replace(" ", "-") == book_slug:
                     continue
                 mc = CHAP_RE.match(plain)
@@ -506,7 +773,7 @@ def build_english_annotations_1657():
                     if tag in ("h1", "h2", "h3", "h4"):
                         book_intro.append(f"<h4>{plain}</h4>")
                     else:
-                        book_intro.append(f"<p>{bhtml}</p>")
+                        book_intro.append(format_berith_para(bhtml))
                 else:
                     mv = match_berith_verse(plain, cur_c)
                     if mv:
@@ -515,17 +782,17 @@ def build_english_annotations_1657():
                         v1, v2, prefix = mv
                         cur_v = (v1, v2)
                         body = strip_leading_prefix_html(bhtml, prefix)
-                        cur_v_parts.append(f"<p>{body}</p>")
+                        cur_v_parts.append(format_berith_para(body))
                     elif cur_v is not None:
                         if tag in ("h1", "h2", "h3", "h4"):
                             cur_v_parts.append(f"<h4>{plain}</h4>")
                         else:
-                            cur_v_parts.append(f"<p>{bhtml}</p>")
+                            cur_v_parts.append(format_berith_para(bhtml))
                     else:
                         if tag in ("h1", "h2", "h3", "h4"):
                             chap_intro.append(f"<h4>{plain}</h4>")
                         else:
-                            chap_intro.append(f"<p>{bhtml}</p>")
+                            chap_intro.append(format_berith_para(bhtml))
 
         flush_verse()
         flush_chap_intro()
@@ -546,8 +813,9 @@ def build_english_annotations_1657():
             "and Puritan divines (including Thomas Gataker, Meric Casaubon, Daniel Featley, "
             "John Downame, William Gouge, and others).</p>"
             "<p>Complete verse-by-verse annotations across all 66 books (1,189 chapters) with "
-            "book arguments and modernized spelling. Public domain; digitized online edition "
-            "courtesy of Berith Press (https://www.berithpress.com/annotations).</p>"
+            "styled lemma headers, book arguments, modernized spelling, and tappable Scripture "
+            "cross-references. Public domain; digitized online edition courtesy of Berith Press "
+            "(https://www.berithpress.com/annotations).</p>"
         ),
         origin=(
             f"{UPDATE_DATE} Public domain (1657 3rd edition). Built from Berith Press "
@@ -558,17 +826,47 @@ def build_english_annotations_1657():
 
 
 def format_dutch_verse(raw_text):
-    """Format inline [annotations] cleanly alongside the translated phrases."""
+    """Split inline '[annotation]' blocks into clean verse quote + itemized lemma notes."""
     cleaned = re.sub(r"^\.\s+", "", raw_text.strip())
-    escaped = html.escape(cleaned)
-    # Highlight bracketed annotations cleanly
-    formatted = re.sub(
-        r"\[([^\]]+)\]",
-        lambda m: f" <span class='dutch-note'>[{m.group(1).strip()}]</span>",
-        escaped,
-    )
-    formatted = re.sub(r"\s{2,}", " ", formatted)
-    return f"<p>{formatted}</p>"
+    # Split into alternating (phrase, [note]) segments
+    tokens = re.split(r"(\[[^\]]+\])", cleaned)
+    verse_words = []
+    notes = []
+    last_phrase = ""
+    for tok in tokens:
+        if not tok:
+            continue
+        if tok.startswith("[") and tok.endswith("]"):
+            note_body = tok[1:-1].strip()
+            if note_body:
+                lemma = last_phrase.strip(" ,;:.!?\"'()")
+                # Keep lemma concise if phrase segment was long
+                if len(lemma) > 90:
+                    words = lemma.split()
+                    lemma = "… " + " ".join(words[-8:])
+                notes.append((lemma, note_body))
+            last_phrase = ""
+        else:
+            t = re.sub(r"\s+", " ", tok).strip()
+            if t:
+                verse_words.append(t)
+                last_phrase = t
+
+    if not notes:
+        return style_lang_labels(link_scripture_refs(f"<p>{html.escape(cleaned)}</p>"))
+
+    parts = []
+    verse_line = " ".join(verse_words)
+    verse_line = re.sub(r"\s+([,.;:!?])", r"\1", verse_line).strip()
+    if verse_line:
+        parts.append(f"<div class='verse-text'>{html.escape(verse_line)}</div>")
+    for lemma, note_body in notes:
+        note_html = html.escape(note_body)
+        if lemma:
+            parts.append(f"<p class='entry'><span class='lemma'>{html.escape(lemma)}</span> — {note_html}</p>")
+        else:
+            parts.append(f"<p class='entry'>{note_html}</p>")
+    return style_lang_labels(link_scripture_refs("".join(parts)))
 
 
 def build_dutch_1657():
@@ -613,7 +911,9 @@ def build_dutch_1657():
         def flush_chap_intro():
             nonlocal chap_intro_parts
             if cur_chap > 0 and chap_intro_parts:
-                joined = "".join(f"<p>{html.escape(p)}</p>" for p in chap_intro_parts if p)
+                joined = "".join(
+                    f"<p>{link_scripture_refs(html.escape(p))}</p>" for p in chap_intro_parts if p
+                )
                 if joined:
                     rows.append((book_num, cur_chap, 0, cur_chap, 0, 1, f"<h4>Chapter {cur_chap} Argument</h4>{joined}"))
             chap_intro_parts = []
@@ -628,7 +928,9 @@ def build_dutch_1657():
                 flush_verse()
                 flush_chap_intro()
                 if cur_chap == 0 and book_intro_parts:
-                    joined = "".join(f"<p>{html.escape(p)}</p>" for p in book_intro_parts if p)
+                    joined = "".join(
+                        f"<p>{link_scripture_refs(html.escape(p))}</p>" for p in book_intro_parts if p
+                    )
                     rows.append((book_num, 0, 0, 0, 0, 1, f"<h4>Argument of the Book</h4>{joined}"))
                     book_intro_parts = []
                 cur_chap = int(line.split()[1])
@@ -651,10 +953,7 @@ def build_dutch_1657():
                         cur_verse_parts.append(m_v.group(2).strip())
             elif line.startswith("\\p"):
                 content = line[2:].strip()
-                if not content:
-                    continue
-                # Skip Genesis title-page boilerplate paragraph
-                if content.startswith("The Dutch Annotations upon the whole Bib"):
+                if not content or content.startswith("The Dutch Annotations upon the whole Bib"):
                     continue
                 if cur_chap == 0:
                     book_intro_parts.append(content)
@@ -683,8 +982,9 @@ def build_dutch_1657():
         detailed_info=(
             "<h2>The Dutch Annotations upon the Whole Bible (1657)</h2>"
             "<p>Ordered by the <b>Synod of Dort</b> (1618), published in Dutch (1637), and "
-            "translated into English by <b>Theodore Haak</b> (London, 1657). Annotations appear "
-            "in brackets beside the phrases they explain across all 66 books.</p>"
+            "translated into English by <b>Theodore Haak</b> (London, 1657). Formatted with "
+            "the 1657 verse text followed by itemized phrase-by-phrase annotations and tappable "
+            "Scripture cross-references across all 66 books.</p>"
             "<p>Underlying 1657 work is public domain. English electronic USFM transcription "
             "© 2009–2021 Teus Benschop, used and redistributed under the GNU Free Documentation "
             "License (GFDL) v1.2 or later: "
@@ -699,14 +999,52 @@ def build_dutch_1657():
     )
 
 
+def format_diodati_html(raw_html):
+    """Break Diodati's inline 'Lemma]' and '[Lemma]' entries into clean paragraphs."""
+    cleaned = clean_html(raw_html)
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    for p in paras:
+        p = normalize_small_caps_start(p.strip())
+        if not p:
+            continue
+        # Split on '[Lemma]' markers (ignoring '[…]')
+        chunks = re.split(r"(\[(?!…\])[^\]]{1,90}\])", p)
+        # First chunk often starts with 'Lemma] note text'
+        first = chunks[0].strip()
+        if first:
+            m_first = re.match(r"^([^\]<]{1,90})\]\s*(.*)$", first, re.S)
+            if m_first:
+                lemma = normalize_small_caps_start(m_first.group(1).strip())
+                body = m_first.group(2).strip()
+                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {body}</p>")
+            else:
+                out.append(f"<p>{first}</p>")
+        # Remaining pairs: '[Lemma]' + following note text
+        i = 1
+        while i < len(chunks):
+            lemma = chunks[i][1:-1].strip()
+            body = chunks[i + 1].strip() if i + 1 < len(chunks) else ""
+            if body:
+                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {body}</p>")
+            elif lemma:
+                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span></p>")
+            i += 2
+    return style_lang_labels(link_scripture_refs("".join(out)))
+
+
 def build_diodati():
     rows = []
     for b, c1, v1, c2, v2, txt in load_si_rows("DIODATI"):
-        cleaned = clean_html(txt)
-        if not cleaned:
+        formatted = format_diodati_html(txt)
+        if not formatted:
             continue
         is_prec = 1 if v1 == 0 else 0
-        rows.append((b, c1, v1, c2, v2, is_prec, cleaned))
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
     return write_module(
         abbr="Diodati-c",
         description="Giovanni Diodati — Pious and Learned Annotations (1643)",
@@ -714,7 +1052,8 @@ def build_diodati():
             "<h2>Pious and Learned Annotations upon the Holy Bible (1643)</h2>"
             "<p><b>Giovanni Diodati</b> (1576–1649), Swiss-Italian Reformed theologian and "
             "professor of Hebrew at the Academy of Geneva (successor to Calvin and Beza).</p>"
-            "<p>Concise verse-by-verse Reformed annotations across all 66 books. Public domain.</p>"
+            "<p>Concise verse-by-verse Reformed annotations across all 66 books, formatted with "
+            "itemized lemma entries and tappable Scripture cross-references. Public domain.</p>"
         ),
         origin=(
             f"{UPDATE_DATE} Public domain (1643). Built from SermonIndex public-domain archive "
@@ -724,14 +1063,38 @@ def build_diodati():
     )
 
 
+def format_brown_html(raw_html):
+    cleaned = clean_html(raw_html)
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    for p in paras:
+        p = p.strip()
+        if not p:
+            continue
+        m_ref = re.match(r"^REFLECTIONS\s+UPON\s+CHAP\.?\s*[IVXLCDM0-9]+\.?[—–-]*\s*(.+)$", p, re.I | re.S)
+        if m_ref:
+            out.append(f"<h4>Reflections</h4><p>{m_ref.group(1).strip()}</p>")
+            continue
+        m_ver = re.match(r"^(Ver\.?\s*\d+(?:\s*[-–—,]\s*\d+)*\.?)\s*(.+)$", p, re.S)
+        if m_ver:
+            out.append(f"<p class='entry'><span class='lemma'>{m_ver.group(1).strip()}</span> {m_ver.group(2).strip()}</p>")
+            continue
+        out.append(f"<p>{p}</p>")
+    return link_scripture_refs("".join(out))
+
+
 def build_brown_sib():
     rows = []
     for b, c1, v1, c2, v2, txt in load_si_rows("SIB"):
-        cleaned = clean_html(txt)
-        if not cleaned:
+        formatted = format_brown_html(txt)
+        if not formatted:
             continue
         is_prec = 1 if v1 == 0 else 0
-        rows.append((b, c1, v1, c2, v2, is_prec, cleaned))
+        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
     return write_module(
         abbr="BrownSIB-c",
         description="John Brown of Haddington — The Self-Interpreting Bible",
@@ -740,7 +1103,8 @@ def build_brown_sib():
             "<p><b>John Brown of Haddington</b> (1722–1787), Scottish Secession Presbyterian "
             "minister and professor of divinity.</p>"
             "<p>Practical chapter reflections and verse-by-verse explanatory notes across all "
-            "66 books. Public domain.</p>"
+            "66 books, formatted with section headers and tappable Scripture cross-references. "
+            "Public domain.</p>"
         ),
         origin=(
             f"{UPDATE_DATE} Public domain (1778). Built from SermonIndex public-domain archive "
@@ -753,6 +1117,7 @@ def build_brown_sib():
 def verify_all(registry):
     assert registry["file_name"] == "reformed.registry.json"
     assert registry["url"].startswith("https://")
+    link_re = re.compile(r"href='B:(\d+) (\d+):(\d+)(?:-(\d+))?'")
     for mod in registry["modules"]:
         zip_path = os.path.join(MOD_DIR, mod["file_name"])
         assert os.path.exists(zip_path), f"Missing {zip_path}"
@@ -777,23 +1142,30 @@ def verify_all(registry):
         assert bad_md == 0, f"Markdown image left in {mod['file_name']}"
         bad_amp = con.execute("SELECT COUNT(*) FROM commentaries WHERE text LIKE '%&amp;amp;%'").fetchone()[0]
         assert bad_amp == 0, f"Double-escaped amp in {mod['file_name']}"
+        # Verify B: links exist and every link has a valid book & chapter
+        link_count = 0
+        for (txt,) in con.execute("SELECT text FROM commentaries WHERE text LIKE \"%href='B:%\""):
+            for m in link_re.finditer(txt):
+                b, c, v1 = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                assert b in MAX_CHAPS and 1 <= c <= MAX_CHAPS[b] and 1 <= v1 <= 176
+                link_count += 1
+        assert link_count > 100, f"Too few Scripture links ({link_count}) in {mod['file_name']}"
+        print(f"  Verified {mod['file_name']}: {cnt} rows, {link_count} tappable B: links")
         if mod["file_name"] == "Ryle-c.commentaries.zip":
             mat_chaps = con.execute(
                 "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries WHERE book_number=470"
             ).fetchone()[0]
-            assert mat_chaps == 28, f"Expected 28 Matthew chapters in Ryle, got {mat_chaps}"
+            assert mat_chaps == 28
         if mod["file_name"] == "Dutch-c.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
-            assert books_cnt == 66, f"Expected 66 books in Dutch, got {books_cnt}"
-            assert cnt > 25000, f"Expected verse-level rows in Dutch, got {cnt}"
+            assert books_cnt == 66 and cnt > 25000
         if mod["file_name"] == "EngAnn1657-c.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
             chaps_cnt = con.execute(
                 "SELECT COUNT(DISTINCT book_number || ':' || chapter_number_from) "
                 "FROM commentaries WHERE chapter_number_from > 0 AND verse_number_from > 0"
             ).fetchone()[0]
-            assert books_cnt == 66, f"Expected 66 books in EngAnn1657, got {books_cnt}"
-            assert chaps_cnt == 1189, f"Expected 1189 chapters in EngAnn1657, got {chaps_cnt}"
+            assert books_cnt == 66 and chaps_cnt == 1189
         con.close()
         os.remove(tmp_db)
     print("ALL VERIFICATION CHECKS PASSED!")
