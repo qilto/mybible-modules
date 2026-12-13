@@ -4,10 +4,10 @@
   "description": "Reformed Bible Commentaries",
   "modules": [
     {
-      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/CalvinCTS-c.commentaries.zip",
-      "file_name": "CalvinCTS-c.commentaries.zip",
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Calvin.commentaries.zip",
+      "file_name": "Calvin.commentaries.zip",
       "language_code": "en",
-      "description": "John Calvin — Complete Commentaries (CTS, Fixed Formatting)",
+      "description": "John Calvin — Complete Commentaries",
       "update_date": "2026-12-13",
       "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
     },

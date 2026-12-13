@@ -1250,6 +1250,62 @@ def render_ccel_children(el, footnotes, in_note=False):
     return "".join(buf)
 
 
+# Matches leading verse number / book-ref prefix in Calvin paragraphs
+_CALVIN_LEAD_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"<b>\s*(?:<a href='B:[^']+'>[^<]+</a>|\d+(?::\d+)?(?:\s*[-–—]\s*\d+)?)\.?\s*</b>\s*"
+    r"|"
+    r"(?P<plain_num>\d+(?::\d+)?(?:\s*[-–—]\s*\d+)?\.)\s*(?=<em>)"
+    r")",
+    re.S,
+)
+
+# Matches a quoted lemma at the start of a paragraph (opening or sub-verse phrase)
+_CALVIN_LEMMA_RE = re.compile(
+    r"^(?P<lemma>(?:<em>[^<]{2,350}</em>(?:[,;.]?\s*)?)+)"
+    r"(?P<fns>(?:<sup class='fn'>\[[^\]]+\]</sup>\s*)*)"
+    r"(?P<sep>[—–-]+\s*|\.\s*|\s+)"
+    r"(?P<rest>.+)$",
+    re.S,
+)
+
+_CALVIN_CHAP_HEAD_RE = re.compile(r"^(?:CHAPTER|PSALM)\s+\d+\.?$", re.I)
+_CALVIN_LECTURE_RE = re.compile(r"^Lecture\s+[A-Za-z0-9\- ]+\.?$", re.I)
+
+
+def format_calvin_para(body, is_first=False):
+    """Apply consistent verse-section and sub-lemma formatting to a Calvin paragraph."""
+    plain = re.sub(r"<[^>]+>", "", body).strip()
+    if not plain or _CALVIN_CHAP_HEAD_RE.match(plain):
+        return ""
+    if _CALVIN_LECTURE_RE.match(plain):
+        return f"<h4>{plain.rstrip('.').title()}</h4>"
+    if len(plain) <= 160 and plain.isupper() and any(c.isalpha() for c in plain):
+        return f"<h4>{plain.rstrip('.').title()}</h4>"
+
+    # Strip redundant leading verse number / book-ref (e.g. '<b>1.</b> ', '<b>Exodus 20:3.</b> ')
+    stripped = _CALVIN_LEAD_PREFIX_RE.sub("", body, count=1).strip() if is_first else body
+    had_prefix = stripped != body
+
+    m = _CALVIN_LEMMA_RE.match(stripped)
+    if m:
+        raw_lemma = m.group("lemma")
+        lemma = re.sub(r"</?em>", "", raw_lemma).strip()
+        fns = m.group("fns").strip()
+        sep = m.group("sep")
+        rest = m.group("rest").strip()
+        # Treat as lemma if: opening paragraph with prefix/punctuation, OR sub-paragraph lemma ending in punctuation/dash
+        ends_punct = bool(re.search(r"[.:?!]$", lemma)) or "—" in sep or "–" in sep or "-" in sep
+        if rest and (is_first or had_prefix or ends_punct):
+            clean_lemma = lemma.rstrip(".") if not lemma.lower().endswith("etc.") else lemma
+            # Preserve 'etc.' with its dot; strip trailing period on normal phrases
+            if clean_lemma.endswith("etc"):
+                clean_lemma += "."
+            return f"<p class='entry'><span class='lemma'>{clean_lemma}</span>{fns} — {rest}</p>"
+
+    return f"<p>{stripped}</p>"
+
+
 def render_ccel_blocks(block_els):
     """Render a list of CCEL XML block elements into clean MyBible HTML with footnotes."""
     footnotes = []
@@ -1265,7 +1321,7 @@ def render_ccel_blocks(block_els):
             return
         if tag in ("h1", "h2", "h3", "h4", "h5"):
             txt = re.sub(r"\s+", " ", render_ccel_children(el, footnotes)).strip()
-            if txt:
+            if txt and not _CALVIN_CHAP_HEAD_RE.match(re.sub(r"<[^>]+>", "", txt).strip()):
                 paras.append(("h4", txt))
             return
         if tag in ("p", "l", "li"):
@@ -1286,25 +1342,11 @@ def render_ccel_blocks(block_els):
         if tag == "h4":
             out.append(f"<h4>{body}</h4>")
             continue
-        if first_p:
-            first_p = False
-            # Transform leading '<b>1.</b> <i>In the beginning.</i> ...' into styled lemma header
-            m = re.match(
-                r"^(?:<b>\s*\d+(?:\s*[-–—]\s*\d+)?\.?\s*</b>\s*)?"
-                r"((?:<em>[^<]{1,200}</em>(?:[,;.]?\s*)?)+)"
-                r"((?:<sup class='fn'>\[[^\]]+\]</sup>\s*)*)"
-                r"(?:[—–-]+\s*|\.\s*|\s*)(.+)$",
-                body,
-                re.S,
-            )
-            if m:
-                lemma = re.sub(r"</?em>", "", m.group(1)).strip().rstrip(".")
-                fns = m.group(2).strip()
-                rest = m.group(3).strip()
-                if lemma and rest:
-                    out.append(f"<p class='entry'><span class='lemma'>{lemma}</span>{fns} — {rest}</p>")
-                    continue
-        out.append(f"<p>{body}</p>")
+        formatted = format_calvin_para(body, is_first=first_p)
+        if formatted:
+            out.append(formatted)
+            if not formatted.startswith("<h4>"):
+                first_p = False
 
     if footnotes:
         fn_items = [f"<p><b>[{html.escape(n)}]</b> {t}</p>" for n, t in footnotes]
@@ -1497,8 +1539,8 @@ def build_calvin_ccel():
         if target not in buckets:
             pb, pc, pv = primary[0], primary[1], primary[2]
             buckets[target] = [
-                f"<p><em>Harmony of the Gospels parallel passage:</em> see Calvin’s exposition on "
-                f"<a href='C:@{pb} {pc}:{pv}'>{label}</a>.</p>"
+                f"<div class='verse-text'>Harmony parallel — see Calvin’s exposition on "
+                f"<a href='C:@{pb} {pc}:{pv}'>{label}</a>.</div>"
             ]
 
     rows = []
@@ -1509,17 +1551,16 @@ def build_calvin_ccel():
         rows.append((b, c1, v1, c2, v2, is_prec, body_html))
 
     return write_module(
-        abbr="CalvinCTS-c",
-        description="John Calvin — Complete Commentaries (CTS, Fixed Formatting)",
+        abbr="Calvin",
+        description="John Calvin — Complete Commentaries",
         detailed_info=(
             "<h2>Calvin's Commentaries — Complete (45 Volumes)</h2>"
             "<p><b>John Calvin</b> (1509–1564), Calvin Translation Society English edition "
             "(1840s–1850s). Complete coverage of all 48 biblical books and 912 chapters Calvin "
             "expounded (Pentateuch, Joshua, all 150 Psalms, all 66 chapters of Isaiah, Jeremiah–Malachi, "
             "Ezekiel 1–20, all 4 Gospels with Harmony cross-links, Acts–Jude).</p>"
-            "<p>Rebuilt directly from CCEL ThML XML to fix unclosed italics and missing lecture "
-            "continuations found in legacy modules, with styled lemma headers, Unicode Greek/Hebrew, "
-            "separated translator footnotes, and tappable Scripture cross-references. Public domain.</p>"
+            "<p>Formatted from CCEL ThML XML with consistent verse lemma headers, Unicode Greek and "
+            "Hebrew, separated translator footnotes, and tappable Scripture cross-references. Public domain.</p>"
         ),
         origin=(
             f"{UPDATE_DATE} Public domain (Calvin Translation Society, 1840s–1850s). "
@@ -1603,19 +1644,19 @@ def verify_all(registry):
         assert not unbalanced, f"Unbalanced HTML in {mod['file_name']}: {unbalanced[:5]}"
         assert link_count > 100, f"Too few Scripture links ({link_count}) in {mod['file_name']}"
         print(f"  Verified {mod['file_name']}: {cnt} rows, {link_count} B: links, 0 unbalanced tags")
-        if mod["file_name"] == "CalvinCTS-c.commentaries.zip":
+        if mod["file_name"] == "Calvin.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
-            assert books_cnt == 48, f"Expected 48 books in CalvinCTS-c, got {books_cnt}"
+            assert books_cnt == 48, f"Expected 48 books in Calvin, got {books_cnt}"
             ps_chaps = con.execute(
                 "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries "
                 "WHERE book_number=230 AND chapter_number_from > 0"
             ).fetchone()[0]
-            assert ps_chaps == 150, f"Expected 150 Psalms in CalvinCTS-c, got {ps_chaps}"
+            assert ps_chaps == 150, f"Expected 150 Psalms in Calvin, got {ps_chaps}"
             isa_chaps = con.execute(
                 "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries "
                 "WHERE book_number=290 AND chapter_number_from > 0"
             ).fetchone()[0]
-            assert isa_chaps == 66, f"Expected 66 Isaiah chapters in CalvinCTS-c, got {isa_chaps}"
+            assert isa_chaps == 66, f"Expected 66 Isaiah chapters in Calvin, got {isa_chaps}"
             for b, c, v in [(330, 9, 4), (400, 6, 7), (230, 108, 0)]:
                 chk = con.execute(
                     "SELECT COUNT(*) FROM commentaries WHERE book_number=? AND chapter_number_from=? AND verse_number_from=?",
