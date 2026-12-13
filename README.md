@@ -13,6 +13,12 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 4. Tap **+** and paste the URL above.
 5. Return to **Modules → Commentaries** — the modules below appear with an asterisk (`*`) ready to download.
 
+## Included Bible Module
+
+| Module | Edition | Features | Size | License / Source |
+|---|---|---|---|---|
+| `KJV-Max+` | **King James Version (1769)** | Strong's numbers (OT & NT), English-decoded Hebrew (`TH8xxx`) & Greek (Robinson) morphology, Words of Christ in Red, translator italics, paragraphs, Psalm titles & Psalm 119 Hebrew acrostics, 6,959 original KJV marginal notes (`[1]`), **4,670 archaic KJV word definitions (`[a]`)**, and 14 Epistle colophons (`[*]`) | 3.23 MB | KJV text public domain; tagging from [CrossWire KJV2006](https://www.crosswire.org/~dmsmith/kjv2006/) |
+
 ## Included Commentaries
 
 | Module | Work | Coverage | Entries | License / Source |

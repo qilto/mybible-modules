@@ -4,6 +4,14 @@
   "description": "Reformed Bible Commentaries",
   "modules": [
     {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/KJV-Max%2B.zip",
+      "file_name": "KJV-Max+.zip",
+      "language_code": "en",
+      "description": "King James Version (Strong's, Morphology, Red Letter, Footnotes & Archaic Word Notes)",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Initial release: Strong's, OT/NT morphology, red letter, KJV marginal footnotes, archaic word glosses, paragraphs, Psalm titles & acrostics"
+    },
+    {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Calvin.commentaries.zip",
       "file_name": "Calvin.commentaries.zip",
       "language_code": "en",

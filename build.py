@@ -2215,6 +2215,77 @@ def check_balanced_html(html_str):
     return []
 
 
+import build_kjv
+
+
+def verify_bible_module(mod, zip_path):
+    """Verify Bible + bundled Footnotes ZIP module against MyBible spec."""
+    with zipfile.ZipFile(zip_path) as zf:
+        names = sorted(zf.namelist())
+        assert len(names) == 2, f"Expected Bible + Footnotes in {mod['file_name']}, got {names}"
+        bible_name = [n for n in names if not n.endswith(".commentaries.SQLite3")][0]
+        fn_name = [n for n in names if n.endswith(".commentaries.SQLite3")][0]
+        tmp_b = os.path.join(CACHE_DIR, f"verify_{bible_name}")
+        tmp_f = os.path.join(CACHE_DIR, f"verify_{fn_name}")
+        open(tmp_b, "wb").write(zf.read(bible_name))
+        open(tmp_f, "wb").write(zf.read(fn_name))
+
+    con = sqlite3.connect(tmp_b)
+    fcon = sqlite3.connect(tmp_f)
+    binfo = dict(con.execute("SELECT name, value FROM info").fetchall())
+    finfo = dict(fcon.execute("SELECT name, value FROM info").fetchall())
+    assert binfo["strong_numbers"] == "true"
+    assert finfo["is_footnotes"] == "true"
+
+    vcnt = con.execute("SELECT COUNT(*) FROM verses").fetchone()[0]
+    bcnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM verses").fetchone()[0]
+    assert vcnt == 31102 and bcnt == 66, f"Expected 31102 verses / 66 books, got {vcnt}/{bcnt}"
+
+    # Verify footnote marker 1:1 correspondence & unique markers per verse
+    fn_rows = fcon.execute(
+        "SELECT book_number, chapter_number_from, verse_number_from, chapter_number_to, verse_number_to, marker, text "
+        "FROM commentaries"
+    ).fetchall()
+    fn_keys = set()
+    for b, c, v, c2, v2, mk, txt in fn_rows:
+        assert c2 is None and v2 is None, f"Footnote must have NULL *_to: {(b, c, v, mk)}"
+        assert (b, c, v, mk) not in fn_keys, f"Duplicate footnote marker: {(b, c, v, mk)}"
+        fn_keys.add((b, c, v, mk))
+        assert not check_balanced_html(txt), f"Unbalanced footnote HTML at {(b, c, v, mk)}"
+
+    # Verify every <S> is 1-4 digits, every <f> has a matching footnote, and tags are balanced
+    s_re = re.compile(r"<S>([^<]*)</S>")
+    f_re = re.compile(r"<f>([^<]+)</f>")
+    matched_fn = 0
+    for b, c, v, txt in con.execute("SELECT book_number, chapter, verse, text FROM verses"):
+        for sm in s_re.finditer(txt):
+            assert re.fullmatch(r"\d{1,4}", sm.group(1)), f"Invalid <S> at {(b,c,v)}: {sm.group(1)}"
+        for fm in f_re.finditer(txt):
+            assert (b, c, v, fm.group(1)) in fn_keys, f"Missing footnote for {(b,c,v,fm.group(1))}"
+            matched_fn += 1
+        errs = check_balanced_html(txt.replace("<pb/>", "<br>"))
+        assert not errs, f"Unbalanced verse tags at {(b,c,v)}: {errs}"
+    assert matched_fn == len(fn_keys), f"Footnote count mismatch: {matched_fn} in verses vs {len(fn_keys)} in DB"
+
+    # Verify clean plain text spacing/punctuation on canonical spot-checks
+    g11 = con.execute("SELECT text FROM verses WHERE book_number=10 AND chapter=1 AND verse=1").fetchone()[0]
+    g11_plain = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", g11).strip()
+    assert g11_plain == "In the beginning God created the heaven and the earth.", f"Bad Gen 1:1: {g11_plain!r}"
+    ps119_title = con.execute("SELECT title FROM stories WHERE book_number=230 AND chapter=119 AND verse=1").fetchone()
+    assert ps119_title and "ALEPH" in ps119_title[0], f"Missing Ps 119:1 acrostic title: {ps119_title}"
+
+    scnt = con.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+    mcnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
+    print(
+        f"  Verified {mod['file_name']}: {vcnt} verses, {scnt} titles, {mcnt} morph rules, "
+        f"{matched_fn} matched footnotes, 0 tag errors"
+    )
+    con.close()
+    fcon.close()
+    os.remove(tmp_b)
+    os.remove(tmp_f)
+
+
 def verify_all(registry):
     assert registry["file_name"] == "reformed.registry.json"
     assert registry["url"].startswith("https://")
@@ -2222,6 +2293,9 @@ def verify_all(registry):
     for mod in registry["modules"]:
         zip_path = os.path.join(MOD_DIR, mod["file_name"])
         assert os.path.exists(zip_path), f"Missing {zip_path}"
+        if not mod["file_name"].endswith(".commentaries.zip"):
+            verify_bible_module(mod, zip_path)
+            continue
         with zipfile.ZipFile(zip_path) as zf:
             names = zf.namelist()
             assert len(names) == 1 and names[0].endswith(".commentaries.SQLite3"), names
@@ -2337,6 +2411,9 @@ def verify_all(registry):
 
 def main():
     modules = [
+        build_kjv.build_kjv_max(
+            MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, DEFAULT_HTML_STYLE, link_scripture_refs, style_lang_and_orig
+        ),
         build_calvin_ccel(),
         build_henry_ccel(),
         build_poole(),

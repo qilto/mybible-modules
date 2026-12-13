@@ -1,0 +1,1179 @@
+#!/usr/bin/env python3
+"""Build KJV-Max+ MyBible module (Bible + bundled Footnotes & Archaic Word Glossary)."""
+
+import html
+import json
+import os
+import re
+import sqlite3
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+
+OSIS_NS = "{http://www.bibletechnologies.net/2003/OSIS/namespace}"
+
+# Standard MyBible book colors, long names, and OSIS IDs (66 canonical books)
+KJV_BOOKS = [
+    (10, "Gen", "Gen", "Genesis", "#ccccff"),
+    (20, "Exod", "Exo", "Exodus", "#ccccff"),
+    (30, "Lev", "Lev", "Leviticus", "#ccccff"),
+    (40, "Num", "Num", "Numbers", "#ccccff"),
+    (50, "Deut", "Deu", "Deuteronomy", "#ccccff"),
+    (60, "Josh", "Josh", "Joshua", "#ffcc99"),
+    (70, "Judg", "Judg", "Judges", "#ffcc99"),
+    (80, "Ruth", "Ruth", "Ruth", "#ffcc99"),
+    (90, "1Sam", "1Sam", "1 Samuel", "#ffcc99"),
+    (100, "2Sam", "2Sam", "2 Samuel", "#ffcc99"),
+    (110, "1Kgs", "1Kin", "1 Kings", "#ffcc99"),
+    (120, "2Kgs", "2Kin", "2 Kings", "#ffcc99"),
+    (130, "1Chr", "1Chr", "1 Chronicles", "#ffcc99"),
+    (140, "2Chr", "2Chr", "2 Chronicles", "#ffcc99"),
+    (150, "Ezra", "Ezr", "Ezra", "#ffcc99"),
+    (160, "Neh", "Neh", "Nehemiah", "#ffcc99"),
+    (190, "Esth", "Esth", "Esther", "#ffcc99"),
+    (220, "Job", "Job", "Job", "#66ff99"),
+    (230, "Ps", "Ps", "Psalms", "#66ff99"),
+    (240, "Prov", "Prov", "Proverbs", "#66ff99"),
+    (250, "Eccl", "Eccl", "Ecclesiastes", "#66ff99"),
+    (260, "Song", "Song", "Song of Solomon", "#66ff99"),
+    (290, "Isa", "Isa", "Isaiah", "#ff9fb4"),
+    (300, "Jer", "Jer", "Jeremiah", "#ff9fb4"),
+    (310, "Lam", "Lam", "Lamentations", "#ff9fb4"),
+    (330, "Ezek", "Ezek", "Ezekiel", "#ff9fb4"),
+    (340, "Dan", "Dan", "Daniel", "#ff9fb4"),
+    (350, "Hos", "Hos", "Hosea", "#ffff99"),
+    (360, "Joel", "Joel", "Joel", "#ffff99"),
+    (370, "Amos", "Am", "Amos", "#ffff99"),
+    (380, "Obad", "Oba", "Obadiah", "#ffff99"),
+    (390, "Jonah", "Jona", "Jonah", "#ffff99"),
+    (400, "Mic", "Mic", "Micah", "#ffff99"),
+    (410, "Nah", "Nah", "Nahum", "#ffff99"),
+    (420, "Hab", "Hab", "Habakkuk", "#ffff99"),
+    (430, "Zeph", "Zeph", "Zephaniah", "#ffff99"),
+    (440, "Hag", "Hag", "Haggai", "#ffff99"),
+    (450, "Zech", "Zech", "Zechariah", "#ffff99"),
+    (460, "Mal", "Mal", "Malachi", "#ffff99"),
+    (470, "Matt", "Mat", "Matthew", "#ff6600"),
+    (480, "Mark", "Mar", "Mark", "#ff6600"),
+    (490, "Luke", "Luk", "Luke", "#ff6600"),
+    (500, "John", "John", "John", "#ff6600"),
+    (510, "Acts", "Acts", "Acts", "#00ffff"),
+    (520, "Rom", "Rom", "Romans", "#ffff00"),
+    (530, "1Cor", "1Cor", "1 Corinthians", "#ffff00"),
+    (540, "2Cor", "2Cor", "2 Corinthians", "#ffff00"),
+    (550, "Gal", "Gal", "Galatians", "#ffff00"),
+    (560, "Eph", "Eph", "Ephesians", "#ffff00"),
+    (570, "Phil", "Phil", "Philippians", "#ffff00"),
+    (580, "Col", "Col", "Colossians", "#ffff00"),
+    (590, "1Thess", "1Ths", "1 Thessalonians", "#ffff00"),
+    (600, "2Thess", "2Ths", "2 Thessalonians", "#ffff00"),
+    (610, "1Tim", "1Tim", "1 Timothy", "#ffff00"),
+    (620, "2Tim", "2Tim", "2 Timothy", "#ffff00"),
+    (630, "Titus", "Tit", "Titus", "#ffff00"),
+    (640, "Phlm", "Phlm", "Philemon", "#ffff00"),
+    (650, "Heb", "Heb", "Hebrews", "#ffff00"),
+    (660, "Jas", "Jam", "James", "#00ff00"),
+    (670, "1Pet", "1Pet", "1 Peter", "#00ff00"),
+    (680, "2Pet", "2Pet", "2 Peter", "#00ff00"),
+    (690, "1John", "1Jn", "1 John", "#00ff00"),
+    (700, "2John", "2Jn", "2 John", "#00ff00"),
+    (710, "3John", "3Jn", "3 John", "#00ff00"),
+    (720, "Jude", "Jud", "Jude", "#00ff00"),
+    (730, "Rev", "Rev", "Revelation", "#ff7c80"),
+]
+OSIS_TO_NUM = {osis: num for num, osis, _, _, _ in KJV_BOOKS}
+
+# Curated glossary of genuinely archaic or shifted-meaning KJV words (excludes obvious modern words)
+ARCHAIC_GLOSSARY = {
+    "abased": "humbled, brought low",
+    "abject": "despised, outcast, downcast",
+    "abjects": "despised outcasts, scoundrels",
+    "adjure": "solemnly charge under oath",
+    "ado": "commotion, fuss",
+    "afore": "before, previously",
+    "aforehand": "beforehand",
+    "aforetime": "formerly, in past times",
+    "ague": "fever with chills",
+    "albeit": "although, even though",
+    "allude": "refer indirectly",
+    "amerce": "impose a fine upon",
+    "amerced": "fined",
+    "anon": "immediately, at once",
+    "apothecary": "perfumer, maker of ointments/spices",
+    "apothecaries": "perfumers, makers of ointments/spices",
+    "assay": "attempt, try",
+    "assayed": "attempted, tried",
+    "assaying": "attempting, trying",
+    "asunder": "apart, into pieces",
+    "athirst": "thirsty",
+    "aught": "anything at all",
+    "avouched": "publicly declared, affirmed",
+    "bason": "basin, bowl",
+    "basons": "basins, bowls",
+    "behooved": "was necessary or fitting for",
+    "behoved": "was necessary or fitting for",
+    "belial": "worthlessness, wickedness",
+    "besom": "broom",
+    "bestead": "hard-pressed, distressed",
+    "betimes": "early, promptly",
+    "bewray": "expose, reveal, betray",
+    "bewrayeth": "exposes, reveals",
+    "bier": "wooden frame for carrying a body to burial",
+    "blain": "boil, blister",
+    "blains": "boils, blisters",
+    "bolled": "in bud, forming seed pods",
+    "bonnets": "turbans, priestly headpieces",
+    "bosses": "raised studs on a shield",
+    "botch": "boil, skin ulcer",
+    "bowels": "innermost being, deep compassion, affection",
+    "bray": "crush, pound in a mortar",
+    "brigandine": "coat of scale armor",
+    "brigandines": "coats of scale armor",
+    "broidered": "embroidered",
+    "bruit": "rumor, report",
+    "buckler": "small round shield",
+    "buffet": "strike with the fist, beat",
+    "buffeted": "struck, beaten",
+    "bulwark": "defensive wall, rampart",
+    "bulwarks": "defensive walls, ramparts",
+    "cab": "dry measure (~1.2 liters / 1 quart)",
+    "calamus": "fragrant sweet cane (aromatic reed)",
+    "calkers": "shipwrights who seal hull seams",
+    "camphire": "henna (fragrant shrub)",
+    "canker": "gangrene, spreading decay",
+    "cankered": "corroded, rusted",
+    "cankerworm": "young locust (crawling stage)",
+    "carbuncle": "deep-red precious gem (garnet/ruby)",
+    "carriage": "baggage, luggage (what is carried)",
+    "carriages": "baggage, luggage",
+    "caul": "membrane around the liver; or decorative hairnet",
+    "censer": "metal vessel for burning incense",
+    "censers": "vessels for burning incense",
+    "chambering": "sexual immorality, debauchery",
+    "champaign": "open plain, flat country",
+    "chapiter": "ornamental top (capital) of a pillar",
+    "chapiters": "ornamental tops (capitals) of pillars",
+    "chapmen": "traveling merchants, traders",
+    "charger": "large platter or dish",
+    "chargers": "large platters or dishes",
+    "chide": "quarrel, scold",
+    "chode": "quarreled, contended sharply",
+    "choler": "anger, fury",
+    "churl": "miser, selfish scoundrel",
+    "churlish": "harsh, surly, selfish",
+    "cieled": "paneled with wood",
+    "cieling": "wood paneling",
+    "cleave": "cling closely; or split apart (by context)",
+    "closet": "private inner room",
+    "clouts": "rags, worn cloths",
+    "clouted": "patched with rags",
+    "coasts": "borders, territories, regions (not only sea-coast)",
+    "cockatrice": "venomous viper, adder",
+    "cockle": "foul-smelling weeds",
+    "collops": "thick folds of fat",
+    "comely": "fitting, becoming, attractive",
+    "concision": "mutilation (Paul's wordplay on false circumcision)",
+    "concupiscence": "evil desire, covetous lust",
+    "coney": "rock badger (hyrax)",
+    "conies": "rock badgers (hyraxes)",
+    "contemn": "despise, treat with contempt",
+    "contemneth": "despises",
+    "conversation": "manner of life, conduct, behavior (not merely speech)",
+    "cor": "large measure (~220 liters / 6 bushels)",
+    "corban": "dedicated to God as an offering",
+    "cotes": "shelters or folds for sheep",
+    "coulter": "iron blade on a plow",
+    "coulters": "iron blades on plows",
+    "countervail": "compensate for, equal in value",
+    "cracknels": "crisp cakes, biscuits",
+    "crisping": "curling (crisping pins = purses or hairpins)",
+    "cruse": "small jar or flask",
+    "cubit": "unit of length (~18 inches / 45 cm)",
+    "cubits": "units of length (~18 inches / 45 cm each)",
+    "cumber": "burden, take up space uselessly",
+    "cumbered": "distracted, overburdened",
+    "cumbereth": "uses up space uselessly",
+    "damsel": "young unmarried woman, girl",
+    "daysman": "mediator, umpire, arbitrator",
+    "dayspring": "dawn, sunrise",
+    "dearth": "famine, scarcity of food",
+    "descry": "scout out, spy out",
+    "despite": "insult, outrage, malice",
+    "despitefully": "insultingly, maliciously",
+    "disannul": "cancel, set aside, make void",
+    "disannulled": "canceled, invalidated",
+    "disannulleth": "cancels, invalidates",
+    "discomfit": "rout, defeat utterly",
+    "discomfited": "routed, thrown into panic",
+    "dissemble": "act hypocritically, disguise motives",
+    "dissembled": "acted hypocritically",
+    "dissemblers": "hypocrites",
+    "dissimulation": "hypocrisy, pretense",
+    "distaff": "staff holding wool or flax for spinning",
+    "divers": "various, several different",
+    "doleful": "mournful, howling",
+    "dote": "be foolishly obsessed",
+    "doted": "lusted foolishly after",
+    "doting": "having an unhealthy obsession",
+    "drams": "darics (Persian gold coins)",
+    "draught": "latrine/sewer; or a catch of fish",
+    "dromedaries": "swift riding camels",
+    "dromedary": "swift riding camel",
+    "dross": "slag, metallic impurities",
+    "dukes": "tribal chiefs, clan leaders (in Genesis/Edom)",
+    "durst": "dared",
+    "earnest": "down payment, guarantee, pledge",
+    "emerods": "tumors, painful swellings",
+    "emulation": "jealous rivalry",
+    "emulations": "jealousies, rivalries",
+    "endue": "clothe, gift, empower",
+    "endued": "gifted, endowed, empowered",
+    "ensample": "example, pattern",
+    "ensamples": "examples, patterns",
+    "ensign": "banner, signal standard",
+    "entreat": "treat (well/ill); or plead earnestly with",
+    "entreated": "treated; or pleaded with",
+    "ephah": "dry measure (~22 liters / 2/3 bushel)",
+    "ephod": "priestly sleeveless vest/garment",
+    "ere": "before",
+    "eschew": "shun, turn away from",
+    "eschewed": "shunned, avoided",
+    "escheweth": "shuns, turns away from",
+    "espouse": "betroth, engage to be married",
+    "espoused": "betrothed, engaged",
+    "espy": "catch sight of, scout out",
+    "espied": "spotted, scouted out",
+    "eventide": "evening",
+    "fain": "gladly, eagerly",
+    "farthing": "small Roman copper coin (1/4 or 1/16 of a penny)",
+    "farthings": "small Roman copper coins",
+    "fathom": "unit of water depth (~6 feet / 1.8 meters)",
+    "fathoms": "units of depth (~6 feet / 1.8 meters each)",
+    "fatling": "fattened calf or young animal",
+    "fatlings": "fattened calves or young animals",
+    "fats": "vats (winepress/oil vats)",
+    "fet": "fetched, brought",
+    "fillets": "bands, connecting rods",
+    "fining": "refining (purifying metal by fire)",
+    "firkin": "liquid measure (~9 gallons / 34 liters)",
+    "firkins": "liquid measures (~9 gallons / 34 liters each)",
+    "fitch": "black cumin / spelt",
+    "fitches": "black cumin / spelt",
+    "flagon": "raisin cake; or wine vessel",
+    "flagons": "raisin cakes; or wine vessels",
+    "flote": "raft",
+    "flotes": "rafts",
+    "flux": "dysentery",
+    "forasmuch": "since, inasmuch as, because",
+    "forgat": "forgot",
+    "forswear": "swear falsely, break an oath",
+    "forthwith": "immediately, at once",
+    "froward": "perverse, crooked, stubbornly contrary",
+    "frowardly": "perversely, stubbornly",
+    "frowardness": "perversity, stubbornness",
+    "fuller": "launderer, bleacher of cloth",
+    "furbish": "polish, sharpen",
+    "furbished": "polished, burnished",
+    "furlong": "stadion (~200 yards / 185 meters)",
+    "furlongs": "stadia (~200 yards / 185 meters each)",
+    "gaddest": "wander restlessly about",
+    "gainsay": "contradict, speak against",
+    "gainsayers": "opponents who contradict",
+    "gainsaying": "contradiction, opposition",
+    "galbanum": "aromatic gum resin used in sacred incense",
+    "garner": "granary, barn",
+    "garners": "granaries, barns",
+    "gat": "got, reached",
+    "gerah": "tiny weight (1/20 of a shekel, ~0.6 g)",
+    "gerahs": "tiny weights (1/20 of a shekel each)",
+    "gin": "trap, snare",
+    "gins": "traps, snares",
+    "glede": "kite (bird of prey)",
+    "glistering": "glistening, gleaming",
+    "goodman": "master of the house, householder",
+    "graff": "graft",
+    "graffed": "grafted",
+    "greaves": "bronze shin armor",
+    "grisled": "dappled, speckled gray",
+    "habergeon": "coat of mail (body armor)",
+    "habergeons": "coats of mail (body armor)",
+    "haft": "handle of a dagger or knife",
+    "hale": "drag forcibly",
+    "haling": "dragging forcibly",
+    "halt": "lame, limping; or waver between two opinions",
+    "halted": "limped",
+    "halteth": "limps",
+    "halting": "limping, stumbling",
+    "handstaves": "javelins, wooden spears",
+    "hap": "chance, fortune",
+    "haply": "perhaps, by chance",
+    "helve": "axe handle",
+    "hin": "liquid measure (~1 gallon / 3.7 liters)",
+    "hitherto": "up to this time, until now",
+    "hoar": "gray/white (with age or frost)",
+    "hoary": "white with age",
+    "hoised": "hoisted, raised",
+    "holden": "held, bound",
+    "holpen": "helped",
+    "homer": "large dry measure (~220 liters / 6 bushels)",
+    "homers": "large dry measures (~220 liters each)",
+    "hosen": "trousers, tunics/garments",
+    "hough": "hamstring (disable a horse)",
+    "houghed": "hamstrung",
+    "howbeit": "however, nevertheless",
+    "husbandman": "farmer, vinedresser",
+    "husbandmen": "farmers, vinedressers",
+    "husbandry": "farming, cultivated field",
+    "impotent": "physically weak, paralyzed, invalid",
+    "incontinent": "lacking self-control",
+    "instant": "urgent, persistent, earnest",
+    "instantly": "earnestly, urgently",
+    "kerchiefs": "headscarves, magic veils",
+    "kine": "cows, cattle",
+    "knop": "ornamental bud or bulb",
+    "knops": "ornamental buds or bulbs",
+    "lasciviousness": "shameless sensuality, unrestrained lust",
+    "latchet": "sandal strap, shoelace",
+    "laver": "large bronze washbasin in the tabernacle/temple",
+    "lavers": "washbasins",
+    "leasing": "lying, falsehood",
+    "lees": "dregs, sediment at the bottom of wine",
+    "lewd": "wicked, base, unruly",
+    "lewdness": "wickedness, shameless vice",
+    "lively": "living, full of life",
+    "lucre": "money, dishonest gain",
+    "magnifical": "magnificent, grand",
+    "malefactor": "criminal, evildoer",
+    "malefactors": "criminals, evildoers",
+    "mammon": "wealth, money personified",
+    "marish": "marsh, swamp",
+    "marishes": "marshes, swamps",
+    "matrix": "womb",
+    "mattock": "pickaxe, heavy hoe",
+    "mattocks": "pickaxes, heavy hoes",
+    "maw": "stomach",
+    "meat": "food in general (often grain/meal, not only flesh)",
+    "mete": "measure out",
+    "meted": "measured out",
+    "meteyard": "measuring rod",
+    "milch": "milk-giving (nursing)",
+    "minish": "diminish, reduce",
+    "minished": "diminished, reduced",
+    "mite": "smallest copper coin (lepton)",
+    "mites": "smallest copper coins",
+    "mitre": "priestly turban",
+    "mollified": "softened, soothed",
+    "mote": "tiny speck or splinter",
+    "mufflers": "veils, scarves",
+    "munitions": "fortifications, strongholds",
+    "murrain": "severe livestock plague",
+    "napkin": "handkerchief, face cloth",
+    "naught": "worthless, bad, nothing",
+    "naughty": "wicked, bad, worthless (much stronger than modern sense)",
+    "naughtiness": "wickedness, malice",
+    "neese": "sneeze",
+    "neesed": "sneezed",
+    "neesings": "sneezings, snortings",
+    "nether": "lower",
+    "nethermost": "lowest",
+    "nitre": "natron (washing soda/lye)",
+    "noisome": "harmful, deadly, destructive",
+    "nought": "nothing, worthless",
+    "obeisance": "bowing low in homage",
+    "oblation": "offering, sacrifice presented to God",
+    "oblations": "offerings, sacrifices",
+    "occurrent": "happening, event",
+    "offscouring": "refuse, scum scraped off",
+    "omer": "dry measure (~2.2 liters / 2 quarts)",
+    "omers": "dry measures (~2.2 liters each)",
+    "ospray": "osprey (fish-eating eagle)",
+    "ossifrage": "bearded vulture (lammergeier)",
+    "ouches": "gold settings/sockets for gems",
+    "palsy": "paralysis",
+    "paps": "breasts",
+    "pate": "crown/top of the head",
+    "peculiar": "treasured, belonging exclusively to one's own possession",
+    "penny": "denarius (a day's wage for a laborer)",
+    "pennyworth": "a denarius's worth",
+    "penury": "extreme poverty",
+    "peradventure": "perhaps, maybe",
+    "pernicious": "destructive, ruinous",
+    "phylacteries": "small leather boxes containing Scripture worn during prayer",
+    "pill": "peel bark off",
+    "pilled": "peeled",
+    "pismire": "ant",
+    "plaiting": "braiding (hair)",
+    "plat": "plot of ground",
+    "poll": "cut/shear hair; or count heads",
+    "polled": "cut hair",
+    "pommels": "rounded globes on top of pillars",
+    "port": "city gate",
+    "porter": "gatekeeper, doorkeeper",
+    "porters": "gatekeepers, doorkeepers",
+    "potsherd": "broken piece of pottery",
+    "potsherds": "broken pieces of pottery",
+    "pottage": "stew, thick soup",
+    "prating": "babbling, talking foolishly",
+    "pressfat": "winepress vat",
+    "prevent": "go before, precede, meet ahead of time (not 'stop')",
+    "prevented": "went before, preceded, met ahead of time",
+    "preventest": "go before, meet beforehand",
+    "pricks": "sharp oxgoads",
+    "privily": "secretly, privately",
+    "privy": "privately aware of, secret",
+    "provender": "animal feed, fodder",
+    "publican": "tax collector for Rome",
+    "publicans": "tax collectors for Rome",
+    "pulse": "vegetables, legumes, grains",
+    "purloining": "pilfering, stealing secretly",
+    "purtenance": "inner organs, entrails",
+    "pygarg": "addax (white-rumped antelope)",
+    "quaternion": "squad of four Roman soldiers",
+    "quaternions": "squads of four Roman soldiers",
+    "quick": "living, alive (as in 'the quick and the dead')",
+    "quicken": "make alive, give life to",
+    "quickened": "made alive, revived",
+    "quickeneth": "gives life to, makes alive",
+    "quit": "acquit; or conduct oneself ('quit you like men' = act courageously)",
+    "raca": "empty-headed fool (Aramaic term of contempt)",
+    "raiment": "clothing, garments",
+    "rase": "raze, tear down to the ground",
+    "ravin": "prey; or tear ravenously",
+    "reins": "kidneys, innermost mind and heart",
+    "rend": "tear apart",
+    "rent": "tore, torn (past tense of rend)",
+    "reprobate": "rejected after testing, disqualified, depraved",
+    "rereward": "rear guard of an army",
+    "ringstraked": "striped with bands/rings",
+    "sackbut": "trigon (triangular stringed harp)",
+    "savour": "aroma, fragrance, taste",
+    "savoury": "tasty, delicious",
+    "scall": "scabby skin/scalp disease",
+    "scant": "short, insufficient",
+    "scrabbled": "scratched/scribbled aimlessly",
+    "scrip": "small leather traveler's pouch/bag",
+    "seethe": "boil, cook in liquid",
+    "seethed": "boiled",
+    "seething": "boiling",
+    "selvedge": "woven edge of cloth",
+    "serjeants": "Roman lictors, police officers",
+    "shambles": "meat market",
+    "shamefacedness": "modesty, reverence",
+    "sherd": "piece of broken pottery",
+    "shewbread": "bread of the Presence (12 sacred loaves in the tabernacle)",
+    "shittah": "acacia tree",
+    "shittim": "acacia wood",
+    "shroud": "dense shade, foliage shelter",
+    "silly": "naive, easily misled, defenseless",
+    "silverlings": "silver pieces (shekels)",
+    "sith": "since",
+    "sleight": "trickery, cunning deception",
+    "slothful": "lazy, sluggish",
+    "sod": "boiled (past tense of seethe)",
+    "sodden": "boiled",
+    "soder": "solder",
+    "sojourn": "live temporarily as a resident alien",
+    "sojourner": "temporary resident, foreigner",
+    "soothsayer": "fortune-teller, diviner",
+    "soothsayers": "fortune-tellers, diviners",
+    "sore": "severely, greatly (as adverb)",
+    "sottish": "stupid, senseless, foolish",
+    "spue": "vomit, spit out",
+    "stablish": "establish, make firm",
+    "stablished": "established, made firm",
+    "stacte": "aromatic myrrh resin",
+    "stanch": "stop bleeding",
+    "stanched": "stopped flowing",
+    "stomacher": "ornamental robe or sash",
+    "strait": "narrow, tight, distressing",
+    "straiten": "restrict, distress",
+    "straitened": "restricted, pressed hard",
+    "straitly": "strictly, sternly",
+    "straitness": "severe distress, tightness",
+    "strake": "lowered (a sail); or streak/stripe",
+    "strakes": "streaks, stripes",
+    "strawed": "scattered, strewed",
+    "suborn": "secretly bribe to give false testimony",
+    "suborned": "bribed to lie",
+    "subtil": "crafty, shrewd, subtle",
+    "subtilty": "craftiness, deceit",
+    "succour": "help, come to the aid of",
+    "succoured": "helped, aided",
+    "succourer": "helper, patron",
+    "sunder": "break apart",
+    "sundered": "broken apart",
+    "sundry": "various, several",
+    "superfluity": "overflowing abundance, excess",
+    "supplant": "trip up by the heel, displace craftily",
+    "supplanted": "cheated, displaced craftily",
+    "surety": "guarantor (one who backs another's debt)",
+    "surfeiting": "carousing, heavy overindulgence",
+    "swaddling": "long cloth strips wrapped snugly around a newborn",
+    "taber": "beat like a drum",
+    "tabering": "beating (their breasts) like drums",
+    "tabret": "tambourine, hand drum",
+    "tabrets": "tambourines, hand drums",
+    "tache": "clasp, hook",
+    "taches": "clasps, hooks",
+    "tares": "darnel (poisonous weeds resembling wheat)",
+    "target": "light javelin or small shield",
+    "targets": "small shields or javelins",
+    "tarry": "wait, delay, stay",
+    "tarried": "waited, stayed",
+    "tarrieth": "waits, delays",
+    "teil": "terebinth (oak-like tree)",
+    "temperance": "self-control, mastery over desires",
+    "teraphim": "household idols",
+    "tetrarch": "ruler of a quarter-province under Rome",
+    "thither": "to that place, there",
+    "thitherward": "toward that place",
+    "thraldom": "bondage, slavery",
+    "threescore": "sixty (three twenties)",
+    "throughly": "thoroughly, completely",
+    "thyine": "fragrant North African citrus wood",
+    "tillage": "cultivated farmland, plowing",
+    "timbrel": "tambourine, hand drum",
+    "timbrels": "tambourines, hand drums",
+    "tire": "headdress, turban",
+    "tires": "ornamental headdresses",
+    "tittle": "tiny stroke distinguishing one Hebrew letter from another",
+    "touching": "concerning, regarding",
+    "tow": "coarse flax fibers (easily ignited)",
+    "traffick": "trade, commerce",
+    "traffickers": "merchants, traders",
+    "travail": "labor pains; or hard toil",
+    "trow": "think, suppose",
+    "turtle": "turtledove",
+    "turtles": "turtledoves",
+    "twain": "two",
+    "unawares": "unexpectedly, secretly, unintentionally",
+    "unction": "anointing (of the Holy Spirit)",
+    "undergirding": "passing cables under a ship's hull to hold it together",
+    "undersetters": "supports, brackets",
+    "unfeigned": "sincere, genuine, without hypocrisy",
+    "unicorn": "wild ox (aurochs — Hebrew re'em)",
+    "unicorns": "wild oxen (aurochs)",
+    "untoward": "crooked, perverse, stubborn",
+    "unwittingly": "unintentionally, by accident",
+    "upbraid": "reproach, scold, criticize sharply",
+    "upbraided": "reproached, scolded",
+    "upbraideth": "reproaches, finds fault",
+    "usury": "interest charged on a loan",
+    "vagabond": "restless wanderer",
+    "vainglory": "empty pride, conceit",
+    "vaunt": "boast",
+    "vaunteth": "boasts",
+    "verily": "truly, surely",
+    "vesture": "clothing, outer garment",
+    "vex": "afflict, trouble deeply, harass",
+    "vexed": "deeply troubled, afflicted",
+    "victuals": "food, provisions",
+    "vile": "humble, lowly (e.g. Phil 3:21); or morally worthless",
+    "viol": "harp or lute (stringed instrument)",
+    "viols": "harps or lutes",
+    "virtue": "power, strength (e.g. Mark 5:30); or moral excellence",
+    "visage": "face, appearance",
+    "vouchsafe": "graciously grant",
+    "ward": "guard post, custody, prison",
+    "ware": "aware",
+    "wax": "grow, become",
+    "waxed": "grew, became",
+    "waxen": "grown, become",
+    "waxeth": "grows, becomes",
+    "wayfaring": "traveling",
+    "ween": "think, suppose",
+    "wen": "running sore, cyst",
+    "wench": "servant girl, maid",
+    "whence": "from where",
+    "wherefore": "therefore; or why",
+    "wherein": "in which",
+    "wherewith": "with which",
+    "wherewithal": "by what means",
+    "whet": "sharpen",
+    "whetted": "sharpened",
+    "whiles": "while",
+    "whit": "slightest bit ('every whit' = completely)",
+    "whited": "whitewashed",
+    "whither": "where (to what place)",
+    "wiles": "crafty schemes, tricks",
+    "wimple": "shawl, cloak",
+    "wimples": "shawls, cloaks",
+    "winebibber": "heavy drinker, drunkard",
+    "winefat": "winepress vat",
+    "wist": "knew",
+    "wit": "know ('we do you to wit' = we make known to you)",
+    "withal": "along with, besides, with it",
+    "withs": "fresh green bowstrings / twisted willow cords",
+    "wittingly": "knowingly, deliberately",
+    "wont": "accustomed, in the habit of",
+    "workfellow": "fellow worker, coworker",
+    "wot": "know",
+    "wotteth": "knows",
+    "wreathen": "twisted, braided",
+    "wrest": "twist, distort, pervert",
+    "wrested": "twisted, perverted",
+    "wroth": "very angry",
+    "wrought": "worked, made, accomplished",
+    "yonder": "over there",
+}
+
+_ARCHAIC_WORD_RE = re.compile(r"\b([A-Za-z]+)\b")
+
+
+def build_robinson_morph_rows():
+    """Return MyBible morphology_indications rows covering all Robinson NT Greek codes."""
+    rows = []
+    # Part 0 (first hyphen-part: applicable_to = "")
+    pos = {
+        "N": "Noun", "V": "Verb", "A": "Adjective", "T": "Definite Article",
+        "P": "Personal Pronoun", "R": "Relative Pronoun", "D": "Demonstrative Pronoun",
+        "I": "Interrogative Pronoun", "X": "Indefinite Pronoun", "F": "Reflexive Pronoun",
+        "C": "Reciprocal Pronoun", "S": "Possessive Pronoun", "K": "Correlative Pronoun",
+        "Q": "Correlative/Interrogative Pronoun",
+        "ADV": "Adverb", "CONJ": "Conjunction", "PREP": "Preposition", "PRT": "Particle",
+        "COND": "Conditional Particle", "INJ": "Interjection",
+        "HEB": "Hebrew Transliterated Word", "ARAM": "Aramaic Transliterated Word",
+    }
+    for code, desc in pos.items():
+        rows.append((code, "", "en", desc))
+
+    # Suffix modifiers applicable to any POS
+    suffixes = {
+        "N": "Negative", "I": "Interrogative", "C": "Comparative", "S": "Superlative",
+        "K": "Crasis (contracted)", "ABB": "Abbreviated", "ATT": "Attic Greek form",
+        "M": "Middle significance", "P": "Particle attached",
+    }
+    for code, desc in suffixes.items():
+        if code not in pos:
+            rows.append((code, "", "en", desc))
+    rows.append(("N", "PRT", "en", "Negative"))
+    rows.append(("I", "PRT", "en", "Interrogative"))
+    rows.append(("C", "ADV", "en", "Comparative"))
+    rows.append(("S", "ADV", "en", "Superlative"))
+    rows.append(("I", "ADV", "en", "Interrogative"))
+    rows.append(("N", "ADV", "en", "Negative"))
+    rows.append(("C", "A", "en", "Comparative"))
+    rows.append(("S", "A", "en", "Superlative"))
+    rows.append(("C", "COND", "en", "Crasis"))
+
+    # Case + Number + Gender for declinable parts of speech (N, A, T, P, R, D, I, X, F, C, S, K, Q)
+    cases = {"N": "Nominative", "G": "Genitive", "D": "Dative", "A": "Accusative", "V": "Vocative"}
+    nums = {"S": "Singular", "P": "Plural"}
+    gends = {"M": "Masculine", "F": "Feminine", "N": "Neuter"}
+    declinables = ["N", "A", "T", "P", "R", "D", "I", "X", "F", "C", "S", "K", "Q"]
+    for c_k, c_v in cases.items():
+        for n_k, n_v in nums.items():
+            # Case+Number (without gender, e.g. P-1NS / P-2GS / N-PRI)
+            for p_k, p_v in [("1", "1st Person "), ("2", "2nd Person "), ("3", "3rd Person "), ("", "")]:
+                if p_k:
+                    rows.append((f"{p_k}{c_k}{n_k}", "P", "en", f"{p_v}{c_v} {n_v}"))
+                    for g_k, g_v in gends.items():
+                        rows.append((f"{p_k}{c_k}{n_k}{g_k}", "F", "en", f"{p_v}{c_v} {n_v} {g_v}"))
+                        rows.append((f"{p_k}{c_k}{n_k}{g_k}", "S", "en", f"{p_v}{c_v} {n_v} {g_v}"))
+                        rows.append((f"{p_k}{n_k}{c_k}{n_k}{g_k}", "S", "en", f"{p_v}{c_v} {n_v} {g_v}"))
+            for g_k, g_v in gends.items():
+                cng = f"{c_k}{n_k}{g_k}"
+                meaning = f"{c_v} {n_v} {g_v}"
+                rows.append((cng, "", "en", meaning))
+                rows.append((cng, "V", "en", meaning))
+    for spec, desc in [
+        ("PRI", "Proper Noun Indeclinable"), ("NUI", "Numeral Indeclinable"),
+        ("OI", "Indeclinable"), ("LI", "Letter Indeclinable"),
+    ]:
+        rows.append((spec, "", "en", desc))
+
+    # Verb Tense + Voice + Mood (applicable_to = "V")
+    tenses = {
+        "P": "Present", "I": "Imperfect", "F": "Future", "2F": "Second Future",
+        "A": "Aorist", "2A": "Second Aorist", "R": "Perfect", "2R": "Second Perfect",
+        "L": "Pluperfect", "2L": "Second Pluperfect", "X": "No Tense Stated",
+    }
+    voices = {
+        "A": "Active", "M": "Middle", "P": "Passive", "E": "Middle or Passive",
+        "D": "Middle Deponent", "O": "Passive Deponent", "N": "Middle/Passive Deponent",
+        "Q": "Impersonal Active", "X": "No Voice Stated",
+    }
+    moods = {
+        "I": "Indicative", "S": "Subjunctive", "O": "Optative", "M": "Imperative",
+        "N": "Infinitive", "P": "Participle", "R": "Imperative Participle",
+    }
+    for t_k, t_v in tenses.items():
+        for v_k, v_v in voices.items():
+            for m_k, m_v in moods.items():
+                rows.append((f"{t_k}{v_k}{m_k}", "V", "en", f"{t_v} {v_v} {m_v}"))
+
+    # Verb Person + Number (applicable_to = "V")
+    for p_k, p_v in [("1", "1st Person"), ("2", "2nd Person"), ("3", "3rd Person")]:
+        for n_k, n_v in nums.items():
+            rows.append((f"{p_k}{n_k}", "V", "en", f"{p_v} {n_v}"))
+
+    # Deduplicate by (indication, applicable_to, language)
+    seen = {}
+    for ind, app, lang, meaning in rows:
+        seen.setdefault((ind, app, lang), meaning)
+    return [(k[0], k[1], k[2], v) for k, v in sorted(seen.items())]
+
+
+def load_hebrew_morph_rows(kjv_cache):
+    """Load all 135 Hebrew TH8xxx morphology definitions."""
+    p = os.path.join(kjv_cache, "hebrew_morph.json")
+    data = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+    # Fallback entries for the 4 non-verb special TH tags in kjvfull.xml
+    fallbacks = {
+        "TH8674": "Aramaic Proper Name",
+        "TH8675": "Hebrew Marginal Reading (Ketiv/Qere)",
+        "TH8676": "Alternative Hebrew Reading",
+        "TH8677": "Alternative Hebrew Grammatical Form",
+    }
+    for k, v in fallbacks.items():
+        data.setdefault(k, v)
+    return [(k, "", "en", v) for k, v in sorted(data.items())]
+
+
+def parse_strong_morph_pairs(w_el):
+    """Extract MyBible '<S>num</S><m>code</m>' tags from an OSIS <w> element."""
+    lemmas = (w_el.attrib.get("lemma") or "").split()
+    morphs = (w_el.attrib.get("morph") or "").split()
+    s_nums = []
+    for lm in lemmas:
+        m = re.match(r"^strong:[HG]0*(\d+)$", lm)
+        if m:
+            num = m.group(1)
+            if 1 <= len(num) <= 4:
+                s_nums.append(num)
+    m_codes = []
+    for mp in morphs:
+        if mp.startswith("robinson:"):
+            m_codes.append(mp[len("robinson:") :])
+        elif mp.startswith("strongMorph:"):
+            m_codes.append(mp[len("strongMorph:") :])
+
+    tags = []
+    if s_nums:
+        # When fewer morphs than Strong's (e.g. H0853 direct-obj + H01254 verb), align morphs to the end
+        offset = max(0, len(s_nums) - len(m_codes))
+        for idx, s in enumerate(s_nums):
+            tags.append(f"<S>{s}</S>")
+            mi = idx - offset
+            if 0 <= mi < len(m_codes):
+                tags.append(f"<m>{m_codes[mi]}</m>")
+        for extra in m_codes[len(s_nums) :]:
+            tags.append(f"<m>{extra}</m>")
+    return "".join(tags)
+
+
+def format_kjv_margin_note(raw_note, link_fn, style_fn):
+    """Format an original 1611/1769 KJV marginal note cleanly."""
+    t = re.sub(r"\s+", " ", raw_note).strip()
+    if ":" in t and t.index(":") < 55:
+        head, body = t.split(":", 1)
+        out = (
+            f"<p><b><font color='%COLOR_RED%'>KJV Margin</font></b> — "
+            f"<span class='lemma'><b><font color='%COLOR_GREEN%'>{html.escape(head.strip())}</font></b></span>: "
+            f"{html.escape(body.strip())}</p>"
+        )
+    else:
+        out = f"<p><b><font color='%COLOR_RED%'>KJV Margin</font></b> — {html.escape(t)}</p>"
+    return style_fn(link_fn(out))
+
+
+def format_archaic_note(word, meaning):
+    return (
+        f"<p><b><font color='%COLOR_PURPLE%'>Archaic Word</font></b> — "
+        f"<span class='lemma'><b><font color='%COLOR_GREEN%'>{html.escape(word)}</font></b></span>: "
+        f"{html.escape(meaning)}</p>"
+    )
+
+
+def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style, link_fn, style_fn):
+    kjv_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/kjv_cache"
+    os.makedirs(kjv_cache, exist_ok=True)
+    zp = os.path.join(kjv_cache, "kjvxml.zip")
+    xml_path = os.path.join(kjv_cache, "kjvfull.xml")
+    if not os.path.exists(xml_path):
+        if not os.path.exists(zp):
+            req = urllib.request.Request(
+                "https://www.crosswire.org/~dmsmith/kjv2006/sword/kjvxml.zip",
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                open(zp, "wb").write(r.read())
+        with zipfile.ZipFile(zp) as zf:
+            open(xml_path, "wb").write(zf.read("kjvfull.xml"))
+
+    # Parse OSIS XML cleanly
+    root = ET.parse(xml_path).getroot()
+
+    verses = []  # (book_num, ch, v, text)
+    footnotes = []  # (book_num, ch, v, marker, html_text)
+    stories = []  # (book_num, ch, v, order, title)
+
+    cur_book = None
+    cur_ch = 0
+    cur_v = 0
+    v_buf = []
+    v_margin_idx = 0
+    v_archaic_seen = set()
+    v_archaic_idx = 0
+    pending_pb = False
+    pending_stories = []  # titles before next verse
+    last_verse_key = None
+
+    def flush_verse():
+        nonlocal cur_v, v_buf, v_margin_idx, v_archaic_seen, v_archaic_idx, last_verse_key
+        if cur_book and cur_ch > 0 and cur_v > 0:
+            txt = "".join(v_buf)
+            txt = re.sub(r"[ \t]+", " ", txt).strip()
+            txt = re.sub(r"\s+([,.;:?!])", r"\1", txt)
+            verses.append((cur_book, cur_ch, cur_v, txt))
+            last_verse_key = (cur_book, cur_ch, cur_v)
+        cur_v = 0
+        v_buf = []
+        v_margin_idx = 0
+        v_archaic_seen = set()
+        v_archaic_idx = 0
+
+    def emit_plain_text(txt, in_jesus=False, in_italics=False):
+        """Emit text into v_buf, attaching archaic-word <f>[a]</f> markers cleanly."""
+        nonlocal v_archaic_idx
+        if not txt or cur_v == 0:
+            return
+        # Scan for archaic words and attach inline <f>[a]</f> right after each first occurrence in verse
+        out_parts = []
+        pos = 0
+        for m in _ARCHAIC_WORD_RE.finditer(txt):
+            w = m.group(1)
+            wl = w.lower()
+            if wl in ARCHAIC_GLOSSARY and wl not in v_archaic_seen:
+                v_archaic_seen.add(wl)
+                letter = chr(ord("a") + v_archaic_idx) if v_archaic_idx < 26 else f"a{v_archaic_idx}"
+                v_archaic_idx += 1
+                marker = f"[{letter}]"
+                footnotes.append((cur_book, cur_ch, cur_v, marker, format_archaic_note(w, ARCHAIC_GLOSSARY[wl])))
+                seg = txt[pos : m.end()]
+                out_parts.append(wrap_text(seg, in_jesus, in_italics))
+                out_parts.append(f"<f>{marker}</f>")
+                pos = m.end()
+        rem = txt[pos:]
+        if rem:
+            out_parts.append(wrap_text(rem, in_jesus, in_italics))
+        v_buf.append("".join(out_parts))
+
+    def wrap_text(seg, in_jesus, in_italics):
+        if not seg:
+            return ""
+        if not seg.strip():
+            return seg
+        # Preserve leading/trailing whitespace outside <J>/<i> tags
+        m = re.match(r"^(\s*)(.*?)(\s*)$", seg, re.S)
+        lead, core, trail = m.group(1), m.group(2), m.group(3)
+        if in_italics:
+            core = f"<i>{core}</i>"
+        if in_jesus:
+            core = f"<J>{core}</J>"
+        return lead + core + trail
+
+    def walk(el, in_jesus=False, in_italics=False):
+        nonlocal cur_book, cur_ch, cur_v, pending_pb, v_margin_idx
+        tag = el.tag.replace(OSIS_NS, "")
+
+        if tag == "div":
+            dtype = el.attrib.get("type", "")
+            if dtype == "book":
+                osis_id = el.attrib.get("osisID", "")
+                if osis_id in OSIS_TO_NUM:
+                    cur_book = OSIS_TO_NUM[osis_id]
+                    cur_ch = 0
+                    cur_v = 0
+                    pending_stories.clear()
+                    if el.text:
+                        emit_plain_text(el.text, False, False)
+                    for ch in el:
+                        walk(ch, False, False)
+                        if ch.tail:
+                            emit_plain_text(ch.tail, False, False)
+                    flush_verse()
+                return
+            if dtype == "colophon" and last_verse_key:
+                col_txt = re.sub(r"\s+", " ", "".join(el.itertext())).strip()
+                if col_txt:
+                    b, c, v = last_verse_key
+                    prev_b, prev_c, prev_v, prev_txt = verses[-1]
+                    verses[-1] = (prev_b, prev_c, prev_v, prev_txt + " <f>[*]</f>")
+                    footnotes.append(
+                        (
+                            b, c, v, "[*]",
+                            f"<p><b><font color='%COLOR_RED%'>Epistle Colophon</font></b> — "
+                            f"<em>{html.escape(col_txt)}</em></p>",
+                        )
+                    )
+                return
+
+        if tag == "chapter":
+            if "sID" in el.attrib:
+                flush_verse()
+                cid = el.attrib.get("osisID", "")
+                if "." in cid:
+                    cur_ch = int(cid.split(".")[1])
+                pending_pb = False
+            elif "eID" in el.attrib:
+                flush_verse()
+            else:
+                cid = el.attrib.get("osisID", "")
+                if "." in cid:
+                    cur_ch = int(cid.split(".")[1])
+                if el.text:
+                    emit_plain_text(el.text, False, False)
+                for ch in el:
+                    walk(ch, False, False)
+                    if ch.tail:
+                        emit_plain_text(ch.tail, False, False)
+                flush_verse()
+            return
+
+        if tag == "title":
+            ttype = el.attrib.get("type", "")
+            if ttype in ("psalm", "acrostic") and cur_book and cur_ch > 0:
+                if ttype == "acrostic":
+                    f_el = el.find(f"{OSIS_NS}foreign")
+                    heb = f_el.attrib.get("n", "") if f_el is not None else ""
+                    txt = re.sub(r"\s+", " ", "".join(el.itertext())).strip()
+                    title_txt = f"{heb} — {txt}" if heb else txt
+                else:
+                    title_txt = re.sub(r"\s+", " ", "".join(el.itertext())).strip()
+                if title_txt:
+                    if cur_v > 0:
+                        existing = sum(1 for s in stories if s[0] == cur_book and s[1] == cur_ch and s[2] == cur_v)
+                        stories.append((cur_book, cur_ch, cur_v, existing + 1, title_txt))
+                    else:
+                        pending_stories.append(title_txt)
+            return
+
+        if tag == "milestone":
+            if el.attrib.get("type") == "x-p":
+                if cur_v > 0:
+                    v_buf.append("<pb/>")
+                else:
+                    pending_pb = True
+            return
+
+        if tag == "verse":
+            if "sID" in el.attrib:
+                flush_verse()
+                vid = el.attrib.get("osisID", "")
+                parts = vid.split(".")
+                if len(parts) == 3 and parts[0] in OSIS_TO_NUM:
+                    cur_book = OSIS_TO_NUM[parts[0]]
+                    cur_ch = int(parts[1])
+                    cur_v = int(parts[2])
+                    if pending_stories:
+                        for idx_s, st in enumerate(pending_stories, 1):
+                            stories.append((cur_book, cur_ch, cur_v, idx_s, st))
+                        pending_stories.clear()
+                    if pending_pb:
+                        v_buf.append("<pb/>")
+                        pending_pb = False
+            elif "eID" in el.attrib:
+                flush_verse()
+            return
+
+        if tag == "note":
+            if el.attrib.get("type") == "study" and cur_v > 0:
+                raw_n = "".join(el.itertext()).strip()
+                if raw_n:
+                    v_margin_idx += 1
+                    marker = f"[{v_margin_idx}]"
+                    v_buf.append(f"<f>{marker}</f>")
+                    footnotes.append((cur_book, cur_ch, cur_v, marker, format_kjv_margin_note(raw_n, link_fn, style_fn)))
+            return
+
+        if tag == "q":
+            next_jesus = in_jesus or (el.attrib.get("who") == "Jesus")
+            if el.text:
+                emit_plain_text(el.text, next_jesus, in_italics)
+            for ch in el:
+                walk(ch, next_jesus, in_italics)
+                if ch.tail:
+                    emit_plain_text(ch.tail, next_jesus, in_italics)
+            return
+
+        if tag == "transChange":
+            next_ital = in_italics or (el.attrib.get("type") == "added")
+            if el.text:
+                emit_plain_text(el.text, in_jesus, next_ital)
+            for ch in el:
+                walk(ch, in_jesus, next_ital)
+                if ch.tail:
+                    emit_plain_text(ch.tail, in_jesus, next_ital)
+            return
+
+        if tag == "divineName":
+            txt = "".join(el.itertext()).upper()
+            emit_plain_text(txt, in_jesus, in_italics)
+            return
+
+        if tag == "w":
+            if cur_v > 0:
+                sm_tags = parse_strong_morph_pairs(el)
+                if el.text:
+                    emit_plain_text(el.text, in_jesus, in_italics)
+                for ch in el:
+                    walk(ch, in_jesus, in_italics)
+                    if ch.tail:
+                        emit_plain_text(ch.tail, in_jesus, in_italics)
+                if sm_tags:
+                    v_buf.append(sm_tags)
+            return
+
+        # Default container traversal
+        if el.text and cur_v > 0:
+            emit_plain_text(el.text, in_jesus, in_italics)
+        for ch in el:
+            walk(ch, in_jesus, in_italics)
+            if ch.tail and cur_v > 0:
+                emit_plain_text(ch.tail, in_jesus, in_italics)
+
+    walk(root)
+    flush_verse()
+
+    # Build KJV-Max+.SQLite3 (Bible) + KJV-Max+.commentaries.SQLite3 (Footnotes)
+    abbr = "KJV-Max+"
+    bible_db_name = f"{abbr}.SQLite3"
+    fn_db_name = f"{abbr}.commentaries.SQLite3"
+    zip_name = f"{abbr}.zip"
+    bible_db_path = os.path.join(cache_dir, bible_db_name)
+    fn_db_path = os.path.join(cache_dir, fn_db_name)
+    zip_path = os.path.join(mod_dir, zip_name)
+
+    for p in (bible_db_path, fn_db_path):
+        if os.path.exists(p):
+            os.remove(p)
+
+    # 1. Bible SQLite3
+    con = sqlite3.connect(bible_db_path)
+    cur = con.cursor()
+    cur.execute("CREATE TABLE info (name TEXT, value TEXT)")
+    cur.execute("CREATE TABLE books (book_number NUMERIC, book_color TEXT, short_name TEXT, long_name TEXT, sorting_order NUMERIC)")
+    cur.execute("CREATE TABLE books_all (book_number NUMERIC, book_color TEXT, short_name TEXT, title TEXT, long_name TEXT, is_present BOOLEAN, sorting_order NUMERIC)")
+    cur.execute("CREATE TABLE verses (book_number NUMERIC, chapter NUMERIC, verse NUMERIC, text TEXT)")
+    cur.execute("CREATE TABLE stories (book_number NUMERIC, chapter NUMERIC, verse NUMERIC, order_if_several NUMERIC, title TEXT)")
+    cur.execute("CREATE TABLE introductions (book_number NUMERIC, introduction TEXT, PRIMARY KEY (book_number))")
+    cur.execute("CREATE TABLE morphology_indications (indication TEXT, applicable_to TEXT, language TEXT, meaning TEXT)")
+
+    description = "King James Version (Strong's, Morphology, Red Letter, Footnotes & Archaic Word Notes)"
+    detailed_info = (
+        "<h2>Holy Bible — King James Version (1769)</h2>"
+        "<p>Full-featured study edition built from CrossWire KJV2006 OSIS XML:</p>"
+        "<p>• <b>Strong's Numbers</b> (OT Hebrew &amp; NT Greek) on every word<br/>"
+        "• <b>Hebrew &amp; Greek Morphology</b> (Robinson NT + 135 Hebrew OT verb stems/moods decoded in English)<br/>"
+        "• <b>Words of Christ in Red</b> (&lt;J&gt;)<br/>"
+        "• <b>Translator Italics</b> (&lt;i&gt;)<br/>"
+        "• <b>Original 1611/1769 KJV Marginal Footnotes</b> ([1], [2])<br/>"
+        "• <b>Archaic KJV Word Definitions</b> ([a], [b]) — inline clickable glosses for obsolete and shifted-meaning words<br/>"
+        "• <b>Paragraph Breaks</b>, <b>Psalm Titles</b>, <b>Psalm 119 Hebrew Acrostics</b>, and <b>Epistle Colophons</b> ([c])</p>"
+        "<p>KJV text public domain; Strong's/morphology tagging from CrossWire KJV2006.</p>"
+    )
+    info_rows = [
+        ("language", "en"),
+        ("description", description),
+        ("detailed_info", detailed_info),
+        ("origin", f"{update_date} Built from CrossWire KJV2006 OSIS XML (https://www.crosswire.org/~dmsmith/kjv2006/)."),
+        ("history_of_changes", f"({update_date}) Initial release."),
+        ("chapter_string", "Chapter"),
+        ("chapter_string_ps", "Psalm"),
+        ("introduction_string", "Introduction"),
+        ("strong_numbers", "true"),
+        ("right_to_left", "false"),
+        ("add_space_before_footnote_marker", "true"),
+    ]
+    cur.executemany("INSERT INTO info VALUES (?, ?)", info_rows)
+
+    for order, (bnum, _osis, short, long_n, color) in enumerate(KJV_BOOKS, 1):
+        cur.execute("INSERT INTO books VALUES (?, ?, ?, ?, ?)", (bnum, color, short, long_n, order))
+        cur.execute("INSERT INTO books_all VALUES (?, ?, ?, ?, ?, 1, ?)", (bnum, color, short, long_n, long_n, order))
+
+    cur.executemany("INSERT INTO verses VALUES (?, ?, ?, ?)", verses)
+    cur.execute("CREATE UNIQUE INDEX verses_index ON verses (book_number, chapter, verse)")
+
+    cur.executemany("INSERT INTO stories VALUES (?, ?, ?, ?, ?)", stories)
+    cur.execute("CREATE UNIQUE INDEX stories_index ON stories (book_number, chapter, verse, order_if_several)")
+
+    cur.execute("INSERT INTO introductions VALUES (0, ?)", (detailed_info,))
+
+    morph_rows = build_robinson_morph_rows() + load_hebrew_morph_rows(kjv_cache)
+    # Deduplicate across both tables
+    morph_map = {}
+    for ind, app, lang, meaning in morph_rows:
+        morph_map.setdefault((ind, app, lang), meaning)
+    cur.executemany(
+        "INSERT INTO morphology_indications VALUES (?, ?, ?, ?)",
+        [(k[0], k[1], k[2], v) for k, v in sorted(morph_map.items())],
+    )
+    cur.execute(
+        "CREATE UNIQUE INDEX morphology_indications_index ON morphology_indications "
+        "(indication ASC, applicable_to, language ASC)"
+    )
+    con.commit()
+    cur.execute("VACUUM")
+    con.close()
+
+    # 2. Bundled Footnotes SQLite3 (KJV-Max+.commentaries.SQLite3)
+    fcon = sqlite3.connect(fn_db_path)
+    fcur = fcon.cursor()
+    fcur.execute("CREATE TABLE info (name TEXT, value TEXT)")
+    fcur.execute("CREATE TABLE books (book_number NUMERIC, short_name TEXT)")
+    fcur.execute(
+        "CREATE TABLE commentaries ("
+        "book_number NUMERIC, chapter_number_from NUMERIC, verse_number_from NUMERIC, "
+        "chapter_number_to NUMERIC, verse_number_to NUMERIC, marker TEXT, text TEXT)"
+    )
+    fn_info = [
+        ("language", "en"),
+        ("description", "KJV-Max+ Marginal Footnotes & Archaic Word Glossary"),
+        (
+            "detailed_info",
+            "<h2>KJV-Max+ Footnotes</h2>"
+            "<p>Bundled footnote module for <b>KJV-Max+</b> containing 1611/1769 KJV marginal notes ([1]), "
+            "archaic KJV word definitions ([a]), and Epistle colophons ([c]).</p>",
+        ),
+        ("origin", f"{update_date} Bundled with KJV-Max+ from CrossWire KJV2006 + curated KJV archaic glossary."),
+        ("history_of_changes", f"({update_date}) Initial release."),
+        ("is_footnotes", "true"),
+        ("html_style", default_html_style),
+    ]
+    fcur.executemany("INSERT INTO info VALUES (?, ?)", fn_info)
+    fcur.executemany("INSERT INTO books VALUES (?, ?)", [(b, s) for b, _, s, _, _ in KJV_BOOKS])
+    fcur.executemany(
+        "INSERT INTO commentaries VALUES (?, ?, ?, NULL, NULL, ?, ?)",
+        [(b, c, v, mk, txt) for b, c, v, mk, txt in footnotes],
+    )
+    fcur.execute(
+        "CREATE INDEX commentaries_index ON commentaries (book_number, chapter_number_from, verse_number_from)"
+    )
+    fcon.commit()
+    fcur.execute("VACUUM")
+    fcon.close()
+
+    # 3. Bundle BOTH .SQLite3 files inside KJV-Max+.zip (MyBible native Bible+footnotes bundle)
+    os.makedirs(mod_dir, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.write(bible_db_path, arcname=bible_db_name)
+        zf.write(fn_db_path, arcname=fn_db_name)
+
+    size_kb = os.path.getsize(zip_path) / 1024
+    margin_cnt = sum(1 for _, _, _, mk, _ in footnotes if mk[1].isdigit())
+    archaic_cnt = sum(1 for _, _, _, mk, _ in footnotes if mk[1].isalpha())
+    col_cnt = sum(1 for _, _, _, mk, _ in footnotes if mk == "[*]")
+    print(
+        f"Built {zip_name}: {len(verses)} verses, {len(stories)} titles, "
+        f"{len(morph_map)} morph codes, {len(footnotes)} footnotes "
+        f"(margin={margin_cnt}, archaic={archaic_cnt}, colophon={col_cnt}), {size_kb:.1f} KB"
+    )
+    return {
+        "download_url": f"{base_raw}/modules/{zip_name.replace('+', '%2B')}",
+        "file_name": zip_name,
+        "language_code": "en",
+        "description": description,
+        "update_date": update_date,
+        "update_info": f"({update_date}) Initial release: Strong's, OT/NT morphology, red letter, KJV marginal footnotes, archaic word glosses, paragraphs, Psalm titles & acrostics",
+    }
