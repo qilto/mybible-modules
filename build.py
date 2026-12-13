@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Build Reformed commentary modules and Extra Module Registry for MyBible."""
 
+import concurrent.futures
 import glob
 import html
+from html.parser import HTMLParser
 import io
 import json
 import os
@@ -265,27 +267,291 @@ def build_ryle():
     )
 
 
-def build_westminster_1645():
+BERITH_BOOKS = [
+    (10, "genesis", ["genesis"], 50),
+    (20, "exodus", ["exodus"], 40),
+    (30, "leviticus", ["leviticus"], 27),
+    (40, "numbers", ["numbers"], 36),
+    (50, "deuteronomy", ["deuteronomy"], 34),
+    (60, "joshua", ["joshua"], 24),
+    (70, "judges", ["judges"], 21),
+    (80, "ruth", ["ruth"], 4),
+    (90, "1-samuel", ["1-samuel"], 31),
+    (100, "2-samuel", ["2-samuel"], 24),
+    (110, "1-kings", ["1-kings"], 22),
+    (120, "2-kings", ["2-kings"], 25),
+    (130, "1-chronicles", ["1-chronicles"], 29),
+    (140, "2-chronicles", ["2-chronicles"], 36),
+    (150, "ezra", ["ezra"], 10),
+    (160, "nehemiah", ["nehemiah"], 13),
+    (190, "esther", ["esther"], 10),
+    (220, "job", ["job-1-19", "job-20-42"], 42),
+    (230, "psalms", ["psalms-1-36", "psalms-37-72", "psalms-73-150"], 150),
+    (240, "proverbs", ["proverbs"], 31),
+    (250, "ecclesiastes", ["ecclesiastes"], 12),
+    (260, "song-of-solomon", ["song-of-solomon"], 8),
+    (290, "isaiah", ["isaiah-1-12", "isaiah-13-28", "isaiah-29-49", "isaiah-50-66"], 66),
+    (300, "jeremiah", ["jeremiah-1-20", "jeremiah-21-52"], 52),
+    (310, "lamentations", ["lamentations"], 5),
+    (330, "ezekiel", ["ezekiel"], 48),
+    (340, "daniel", ["daniel"], 12),
+    (350, "hosea", ["hosea"], 14),
+    (360, "joel", ["joel"], 3),
+    (370, "amos", ["amos"], 9),
+    (380, "obadiah", ["obadiah"], 1),
+    (390, "jonah", ["jonah"], 4),
+    (400, "micah", ["micah"], 7),
+    (410, "nahum", ["nahum"], 3),
+    (420, "habakkuk", ["habakkuk"], 3),
+    (430, "zephaniah", ["zephaniah"], 3),
+    (440, "haggai", ["haggai"], 2),
+    (450, "zechariah", ["zechariah"], 14),
+    (460, "malachi", ["malachi"], 4),
+    (470, "matthew", ["matthew"], 28),
+    (480, "mark", ["mark"], 16),
+    (490, "luke", ["luke"], 24),
+    (500, "john", ["john"], 21),
+    (510, "acts", ["acts"], 28),
+    (520, "romans", ["romans"], 16),
+    (530, "1-corinthians", ["1-corinthians"], 16),
+    (540, "2-corinthians", ["2-corinthians"], 13),
+    (550, "galatians", ["galatians"], 6),
+    (560, "ephesians", ["ephesians"], 6),
+    (570, "philippians", ["philippians"], 4),
+    (580, "colossians", ["colossians"], 4),
+    (590, "1-thessalonians", ["1-thessalonians"], 5),
+    (600, "2-thessalonians", ["2-thessalonians"], 3),
+    (610, "1-timothy", ["1-timothy"], 6),
+    (620, "2-timothy", ["2-timothy"], 4),
+    (630, "titus", ["titus"], 3),
+    (640, "philemon", ["philemon"], 1),
+    (650, "hebrews", ["hebrews"], 13),
+    (660, "james", ["james"], 5),
+    (670, "1-peter", ["1-peter"], 5),
+    (680, "2-peter", ["2-peter"], 3),
+    (690, "1-john", ["1-john"], 5),
+    (700, "2-john", ["2-john"], 1),
+    (710, "3-john", ["3-john"], 1),
+    (720, "jude", ["jude"], 1),
+    (730, "revelation", ["revelation"], 22),
+]
+
+ROMAN_MAP = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+CHAP_RE = re.compile(r"^(?:CHAPTER|CHAP\.?|PSALM|PS\.?)\s+([0-9]+|[IVXLCDM]+)\b\.?$", re.I)
+V_WORD_RE = re.compile(r"^(?:Verse|Verses|Vers\.?|Ver\.?|V\.?)\s*(\d+)(?:\s*[-–—,]\s*(\d+))?\.?\s+", re.I)
+V_CH_RE = re.compile(r"^(\d+):(\d+)(?:\s*[-–—,]\s*(\d+))?\.?\s+")
+V_NUM_RE = re.compile(r"^(\d+)(?:\s*[-–—]\s*(\d+))?\.\s+(?=\{)")
+PAGE_NAV_RE = re.compile(r"^(?:Job|Psalms|Isaiah|Jeremiah)\s+\d+\s*[-–—]\s*\d+$", re.I)
+
+
+def parse_roman_or_int(s):
+    if s.isdigit():
+        return int(s)
+    total, prev = 0, 0
+    for ch in reversed(s.upper()):
+        val = ROMAN_MAP.get(ch, 0)
+        total += -val if val < prev else val
+        prev = val
+    return total
+
+
+class BerithBlockParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.in_main = False
+        self.blocks = []
+        self.cur_tag = None
+        self.cur_buf = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "main":
+            self.in_main = True
+            return
+        if not self.in_main:
+            return
+        attr_dict = dict(attrs)
+        cls = attr_dict.get("class", "")
+        if tag in ("script", "style", "nav", "button") or "sqs-block-button" in cls:
+            self.skip += 1
+            return
+        if self.skip:
+            return
+        if tag in ("h1", "h2", "h3", "h4", "p", "li"):
+            if self.cur_tag:
+                self.blocks.append((self.cur_tag, "".join(self.cur_buf).strip()))
+            self.cur_tag = tag
+            self.cur_buf = []
+        elif self.cur_tag and tag in ("em", "i", "strong", "b", "sup", "sub", "br"):
+            self.cur_buf.append(f"<{tag}>")
+
+    def handle_endtag(self, tag):
+        if tag == "main":
+            self.in_main = False
+        if not self.in_main:
+            return
+        if tag in ("script", "style", "nav", "button"):
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip:
+            if tag == "div":
+                self.skip = max(0, self.skip - 1)
+            return
+        if tag == self.cur_tag:
+            self.blocks.append((self.cur_tag, "".join(self.cur_buf).strip()))
+            self.cur_tag = None
+            self.cur_buf = []
+        elif self.cur_tag and tag in ("em", "i", "strong", "b", "sup", "sub"):
+            self.cur_buf.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        if self.in_main and not self.skip and self.cur_tag:
+            self.cur_buf.append(html.escape(data))
+
+
+def match_berith_verse(plain, cur_c):
+    m = V_WORD_RE.match(plain)
+    if m:
+        v1 = int(m.group(1))
+        v2 = int(m.group(2)) if m.group(2) and int(m.group(2)) >= v1 else v1
+        return v1, v2, m.group(0)
+    m = V_CH_RE.match(plain)
+    if m and int(m.group(1)) == cur_c:
+        v1 = int(m.group(2))
+        v2 = int(m.group(3)) if m.group(3) and int(m.group(3)) >= v1 else v1
+        return v1, v2, m.group(0)
+    m = V_NUM_RE.match(plain)
+    if m:
+        v1 = int(m.group(1))
+        v2 = int(m.group(2)) if m.group(2) and int(m.group(2)) >= v1 else v1
+        return v1, v2, m.group(0)
+    return None
+
+
+def strip_leading_prefix_html(bhtml, prefix_plain):
+    """Remove leading verse prefix (e.g. 'Vers. <strong>1</strong>. ') from block HTML."""
+    tokens = "".join(
+        r"(?:\s|<[^>]+>)*" + re.escape(ch) if not ch.isspace() else r"(?:\s|<[^>]+>)+"
+        for ch in prefix_plain.strip()
+    )
+    pat = re.compile(r"^" + tokens + r"(?:\s|</(?:strong|b|em|i)>)*", re.I)
+    stripped = pat.sub("", bhtml, count=1).strip()
+    return stripped or bhtml
+
+
+def build_english_annotations_1657():
+    berith_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/berith_cache"
+    os.makedirs(berith_cache, exist_ok=True)
+
+    all_slugs = [slug for _, _, slugs, _ in BERITH_BOOKS for slug in slugs]
+
+    def fetch_page(slug):
+        p = os.path.join(berith_cache, f"{slug}.html")
+        if not os.path.exists(p) or os.path.getsize(p) < 5000:
+            req = urllib.request.Request(
+                f"https://www.berithpress.com/{slug}", headers={"User-Agent": "Mozilla/5.0"}
+            )
+            data = urllib.request.urlopen(req, timeout=45).read().decode("utf-8", errors="replace")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(data)
+        return slug, open(p, encoding="utf-8").read()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        pages_html = dict(ex.map(fetch_page, all_slugs))
+
     rows = []
-    for b, c1, v1, c2, v2, txt in load_si_rows("1645EAB"):
-        cleaned = clean_html(txt)
-        if not cleaned:
-            continue
-        is_prec = 1 if v1 == 0 else 0
-        rows.append((b, c1, v1, c2, v2, is_prec, cleaned))
+    for book_num, book_slug, slugs, exp_chaps in BERITH_BOOKS:
+        cur_c = 0
+        book_intro = []
+        chap_intro = []
+        cur_v = None  # (v1, v2)
+        cur_v_parts = []
+        verse_buckets = OrderedDict()  # (c, v1, v2) -> list of HTML paragraphs
+
+        def flush_verse():
+            nonlocal cur_v, cur_v_parts
+            if cur_v is not None and cur_v_parts:
+                key = (cur_c, cur_v[0], cur_v[1])
+                verse_buckets.setdefault(key, []).extend(cur_v_parts)
+            cur_v = None
+            cur_v_parts = []
+
+        def flush_chap_intro():
+            nonlocal chap_intro
+            if cur_c > 0 and chap_intro:
+                key = (cur_c, 0, 0)
+                verse_buckets.setdefault(key, []).extend(chap_intro)
+            chap_intro = []
+
+        for idx, slug in enumerate(slugs):
+            parser = BerithBlockParser()
+            parser.feed(pages_html[slug])
+            for tag, bhtml in parser.blocks:
+                plain = re.sub(r"<[^>]+>", "", html.unescape(bhtml)).replace("\xa0", " ").strip()
+                if not plain or PAGE_NAV_RE.match(plain):
+                    continue
+                # Skip top Squarespace page banner title (e.g. 'Romans', 'Genesis')
+                if tag == "h1" and cur_c == 0 and idx == 0 and plain.lower().replace(" ", "-") == book_slug:
+                    continue
+                mc = CHAP_RE.match(plain)
+                if mc:
+                    flush_verse()
+                    flush_chap_intro()
+                    cur_c = parse_roman_or_int(mc.group(1))
+                    continue
+                if exp_chaps == 1 and cur_c == 0 and match_berith_verse(plain, 1):
+                    cur_c = 1
+
+                if cur_c == 0:
+                    if tag in ("h1", "h2", "h3", "h4"):
+                        book_intro.append(f"<h4>{plain}</h4>")
+                    else:
+                        book_intro.append(f"<p>{bhtml}</p>")
+                else:
+                    mv = match_berith_verse(plain, cur_c)
+                    if mv:
+                        flush_verse()
+                        flush_chap_intro()
+                        v1, v2, prefix = mv
+                        cur_v = (v1, v2)
+                        body = strip_leading_prefix_html(bhtml, prefix)
+                        cur_v_parts.append(f"<p>{body}</p>")
+                    elif cur_v is not None:
+                        if tag in ("h1", "h2", "h3", "h4"):
+                            cur_v_parts.append(f"<h4>{plain}</h4>")
+                        else:
+                            cur_v_parts.append(f"<p>{bhtml}</p>")
+                    else:
+                        if tag in ("h1", "h2", "h3", "h4"):
+                            chap_intro.append(f"<h4>{plain}</h4>")
+                        else:
+                            chap_intro.append(f"<p>{bhtml}</p>")
+
+        flush_verse()
+        flush_chap_intro()
+
+        if book_intro:
+            rows.append((book_num, 0, 0, 0, 0, 1, "".join(book_intro)))
+        for (c, v1, v2), parts in verse_buckets.items():
+            is_prec = 1 if (v1 == 0 or v2 > v1) else 0
+            rows.append((book_num, c, v1, c, v2, is_prec, "".join(parts)))
+
     return write_module(
-        abbr="Westm-c",
-        description="1645 Westminster (English) Annotations on the Bible",
+        abbr="EngAnn1657-c",
+        description="1657 English (Westminster) Annotations — 3rd Ed. (Berith Press)",
         detailed_info=(
-            "<h2>Annotations upon All the Books of the Old and New Testament (1645)</h2>"
+            "<h2>The English Annotations on the Whole Bible (3rd Edition, 1657)</h2>"
             "<p>Commonly known as the <b>Westminster Annotations</b> or <b>English Annotations</b> "
-            "(1st edition, 1645; later enlarged in 1651 and 1657). Produced by a committee of "
-            "Puritan and Reformed divines of the Westminster Assembly era.</p>"
-            "<p>Covers all 66 books verse by verse. Public domain.</p>"
+            "(3rd and final enlarged edition, 1657), produced by leading 17th-century Reformed "
+            "and Puritan divines (including Thomas Gataker, Meric Casaubon, Daniel Featley, "
+            "John Downame, William Gouge, and others).</p>"
+            "<p>Complete verse-by-verse annotations across all 66 books (1,189 chapters) with "
+            "book arguments and modernized spelling. Public domain; digitized online edition "
+            "courtesy of Berith Press (https://www.berithpress.com/annotations).</p>"
         ),
         origin=(
-            f"{UPDATE_DATE} Public domain (1645). Built from SermonIndex public-domain archive "
-            "(https://www.sermonindex.net/commentary/1645eng/)."
+            f"{UPDATE_DATE} Public domain (1657 3rd edition). Built from Berith Press "
+            "free public-domain online edition (https://www.berithpress.com/annotations)."
         ),
         rows=rows,
     )
@@ -520,6 +786,14 @@ def verify_all(registry):
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
             assert books_cnt == 66, f"Expected 66 books in Dutch, got {books_cnt}"
             assert cnt > 25000, f"Expected verse-level rows in Dutch, got {cnt}"
+        if mod["file_name"] == "EngAnn1657-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            chaps_cnt = con.execute(
+                "SELECT COUNT(DISTINCT book_number || ':' || chapter_number_from) "
+                "FROM commentaries WHERE chapter_number_from > 0 AND verse_number_from > 0"
+            ).fetchone()[0]
+            assert books_cnt == 66, f"Expected 66 books in EngAnn1657, got {books_cnt}"
+            assert chaps_cnt == 1189, f"Expected 1189 chapters in EngAnn1657, got {chaps_cnt}"
         con.close()
         os.remove(tmp_db)
     print("ALL VERIFICATION CHECKS PASSED!")
@@ -529,7 +803,7 @@ def main():
     modules = [
         build_hodge(),
         build_ryle(),
-        build_westminster_1645(),
+        build_english_annotations_1657(),
         build_dutch_1657(),
         build_diodati(),
         build_brown_sib(),
