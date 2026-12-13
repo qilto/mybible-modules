@@ -11,6 +11,7 @@ import re
 import sqlite3
 import subprocess
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
 
@@ -60,6 +61,11 @@ DEFAULT_HTML_STYLE = (
     ".verse-text{margin:0.25em 0 0.7em 0;padding:0.45em 0.7em;"
     "border-left:3px solid %COLOR_BLUE%;font-style:italic;color:%COLOR_GREY%;}"
     ".lang{font-style:italic;color:%COLOR_PURPLE%;}"
+    ".heb,.grk{color:%COLOR_PURPLE%;}"
+    ".fn{font-size:0.78em;color:%COLOR_GREY%;}"
+    ".footnotes{margin-top:0.75em;padding-top:0.45em;border-top:1px solid %COLOR_GREY%;"
+    "font-size:0.9em;color:%COLOR_GREY%;}"
+    ".footnotes p{margin:0.25em 0;}"
     "hr{border:0;border-top:1px solid %COLOR_GREY%;margin:0.8em 0;}"
     "a{color:%COLOR_BLUE%;text-decoration:none;}"
 )
@@ -693,18 +699,50 @@ def strip_leading_prefix_html(bhtml, prefix_plain):
     return stripped or bhtml
 
 
+def balance_inline_tags(frag):
+    """Ensure inline formatting tags inside a paragraph are strictly balanced."""
+    inline_tags = {"em", "i", "b", "strong", "sup", "sub", "span"}
+    stack = []
+    out = []
+    for tok in _TAG_SPLIT_RE.split(frag):
+        if not tok:
+            continue
+        if tok.startswith("<"):
+            m_open = re.match(r"^<([a-zA-Z0-9]+)(?:\s[^>]*)?>$", tok)
+            m_close = re.match(r"^</([a-zA-Z0-9]+)\s*>$", tok)
+            if m_open and m_open.group(1).lower() in inline_tags:
+                stack.append(m_open.group(1).lower())
+                out.append(tok)
+            elif m_close and m_close.group(1).lower() in inline_tags:
+                t = m_close.group(1).lower()
+                if t in stack:
+                    while stack and stack[-1] != t:
+                        out.append(f"</{stack.pop()}>")
+                    if stack:
+                        stack.pop()
+                        out.append(f"</{t}>")
+                # else: drop orphan closing tag
+            else:
+                out.append(tok)
+        else:
+            out.append(tok)
+    while stack:
+        out.append(f"</{stack.pop()}>")
+    return "".join(out)
+
+
 def format_berith_para(bhtml):
     """Turn leading '{phrase}' lemma into crisp bold colored span and link refs."""
     m = BERITH_LEMMA_RE.match(bhtml.strip())
     if m:
         lemma_plain = re.sub(r"<[^>]+>", "", m.group("lemma")).strip()
-        rest = m.group("rest").strip()
+        rest = balance_inline_tags(m.group("rest").strip())
         if rest:
             out = f"<p class='entry'><span class='lemma'>{lemma_plain}</span> — {rest}</p>"
         else:
             out = f"<p class='entry'><span class='lemma'>{lemma_plain}</span></p>"
     else:
-        out = f"<p>{bhtml}</p>"
+        out = f"<p>{balance_inline_tags(bhtml)}</p>"
     return style_lang_labels(link_scripture_refs(out))
 
 
@@ -1114,6 +1152,299 @@ def build_brown_sib():
     )
 
 
+CCEL_BOOK_MAP = {
+    "Gen": 10, "Exod": 20, "Lev": 30, "Num": 40, "Deut": 50, "Josh": 60, "Judg": 70, "Ruth": 80,
+    "1Sam": 90, "2Sam": 100, "1Kgs": 110, "2Kgs": 120, "1Chr": 130, "2Chr": 140, "Ezra": 150,
+    "Neh": 160, "Esth": 190, "Job": 220, "Ps": 230, "Prov": 240, "Eccl": 250, "Song": 260,
+    "Isa": 290, "Jer": 300, "Lam": 310, "Ezek": 330, "Dan": 340, "Hos": 350, "Joel": 360,
+    "Amos": 370, "Obad": 380, "Jonah": 390, "Mic": 400, "Nah": 410, "Hab": 420, "Zeph": 430,
+    "Hag": 440, "Zech": 450, "Mal": 460, "Matt": 470, "Mark": 480, "Luke": 490, "John": 500,
+    "Acts": 510, "Rom": 520, "1Cor": 530, "2Cor": 540, "Gal": 550, "Eph": 560, "Phil": 570,
+    "Col": 580, "1Thess": 590, "2Thess": 600, "1Tim": 610, "2Tim": 620, "Titus": 630,
+    "Phlm": 640, "Heb": 650, "Jas": 660, "1Pet": 670, "2Pet": 680, "1John": 690,
+    "2John": 700, "3John": 710, "Jude": 720, "Rev": 730,
+}
+
+
+def parse_ccel_parsed_attr(parsed):
+    """Parse CCEL parsed='|Book|c1|v1|c2|v2' -> (book_num, c1, v1, c2, v2) or None."""
+    parts = [x for x in (parsed or "").split("|") if x != ""]
+    if len(parts) < 5:
+        return None
+    bnum = CCEL_BOOK_MAP.get(parts[0])
+    if not bnum:
+        return None
+    try:
+        c1, v1, c2, v2 = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4])
+    except ValueError:
+        return None
+    if c1 < 0 or c1 > MAX_CHAPS[bnum]:
+        return None
+    if c2 == 0 and v2 == 0:
+        c2, v2 = c1, v1
+    elif c2 == 0:
+        c2 = c1
+    if c2 > MAX_CHAPS[bnum]:
+        c2 = MAX_CHAPS[bnum]
+    if c2 < c1 or (c2 == c1 and v2 < v1):
+        c2, v2 = c1, v1
+    return (bnum, c1, v1, c2, v2)
+
+
+def render_ccel_inline(el, footnotes, in_note=False):
+    """Recursively render CCEL ThML inline/block node to strictly balanced HTML."""
+    tag = el.tag
+    if tag in ("pb", "scripCom", "index"):
+        return ""
+    if tag == "note" and not in_note:
+        fn_num = (el.attrib.get("n") or str(len(footnotes) + 1)).strip()
+        fn_body = render_ccel_children(el, footnotes, in_note=True).strip()
+        fn_body = re.sub(r"</?p[^>]*>", " ", fn_body)
+        fn_body = re.sub(r"\s+", " ", fn_body).strip()
+        if fn_body:
+            footnotes.append((fn_num, fn_body))
+            return f"<sup class='fn'>[{html.escape(fn_num)}]</sup>"
+        return ""
+    if tag == "scripRef":
+        inner = render_ccel_children(el, footnotes, in_note=in_note).strip()
+        if not inner:
+            return ""
+        ref = parse_ccel_parsed_attr(el.attrib.get("parsed", ""))
+        if ref and ref[1] >= 1 and ref[2] >= 1:
+            b, c1, v1, c2, v2 = ref
+            if c2 == c1 and v2 > v1:
+                href = f"B:{b} {c1}:{v1}-{v2}"
+            else:
+                href = f"B:{b} {c1}:{v1}"
+            return f"<a href='{href}'>{inner}</a>"
+        return inner
+    inner = render_ccel_children(el, footnotes, in_note=in_note)
+    if not inner.strip():
+        return ""
+    if tag in ("i", "em", "cite"):
+        return f"<em>{inner}</em>"
+    if tag in ("b", "strong"):
+        return f"<b>{inner}</b>"
+    if tag in ("sup", "sub"):
+        return f"<{tag}>{inner}</{tag}>"
+    if tag == "span":
+        lang = el.attrib.get("lang", "").lower()
+        if lang.startswith("he"):
+            return f"<span class='heb' dir='rtl'>{inner}</span>"
+        if lang in ("el", "grc", "el-latn"):
+            return f"<span class='grk'>{inner}</span>"
+        return inner
+    if tag == "br":
+        return "<br>"
+    return inner
+
+
+def render_ccel_children(el, footnotes, in_note=False):
+    buf = []
+    if el.text:
+        buf.append(html.escape(el.text))
+    for ch in el:
+        buf.append(render_ccel_inline(ch, footnotes, in_note=in_note))
+        if ch.tail:
+            buf.append(html.escape(ch.tail))
+    return "".join(buf)
+
+
+def render_ccel_blocks(block_els):
+    """Render a list of CCEL XML block elements into clean MyBible HTML with footnotes."""
+    footnotes = []
+    paras = []
+
+    def emit_elem(el):
+        tag = el.tag
+        if tag in ("table", "pb", "scripCom", "index"):
+            return
+        if tag in ("div", "blockquote", "verse"):
+            for sub in el:
+                emit_elem(sub)
+            return
+        if tag in ("h1", "h2", "h3", "h4", "h5"):
+            txt = re.sub(r"\s+", " ", render_ccel_children(el, footnotes)).strip()
+            if txt:
+                paras.append(("h4", txt))
+            return
+        if tag in ("p", "l", "li"):
+            txt = re.sub(r"\s+", " ", render_ccel_children(el, footnotes)).strip()
+            txt = txt.replace("\xa0", " ").strip()
+            if txt:
+                paras.append(("p", txt))
+
+    for bel in block_els:
+        emit_elem(bel)
+
+    if not paras:
+        return ""
+
+    out = []
+    first_p = True
+    for tag, body in paras:
+        if tag == "h4":
+            out.append(f"<h4>{body}</h4>")
+            continue
+        if first_p:
+            first_p = False
+            # Transform leading '<b>1.</b> <i>In the beginning.</i> ...' into styled lemma header
+            m = re.match(
+                r"^(?:<b>\s*\d+(?:\s*[-–—]\s*\d+)?\.?\s*</b>\s*)?"
+                r"((?:<em>[^<]{1,200}</em>(?:[,;.]?\s*)?)+)"
+                r"((?:<sup class='fn'>\[[^\]]+\]</sup>\s*)*)"
+                r"(?:[—–-]+\s*|\.\s*|\s*)(.+)$",
+                body,
+                re.S,
+            )
+            if m:
+                lemma = re.sub(r"</?em>", "", m.group(1)).strip().rstrip(".")
+                fns = m.group(2).strip()
+                rest = m.group(3).strip()
+                if lemma and rest:
+                    out.append(f"<p class='entry'><span class='lemma'>{lemma}</span>{fns} — {rest}</p>")
+                    continue
+        out.append(f"<p>{body}</p>")
+
+    if footnotes:
+        fn_items = [f"<p><b>[{html.escape(n)}]</b> {t}</p>" for n, t in footnotes]
+        out.append(f"<div class='footnotes'>{''.join(fn_items)}</div>")
+
+    return link_scripture_refs("".join(out))
+
+
+def build_calvin_ccel():
+    calvin_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/calvin_ccel"
+    os.makedirs(calvin_cache, exist_ok=True)
+
+    def fetch_vol(n):
+        p = os.path.join(calvin_cache, f"calcom{n:02d}.xml")
+        if not os.path.exists(p) or os.path.getsize(p) < 10000:
+            req = urllib.request.Request(
+                f"https://www.ccel.org/ccel/calvin/calcom{n:02d}.xml",
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                with open(p, "wb") as f:
+                    f.write(r.read())
+        return n, p
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        vol_paths = dict(ex.map(fetch_vol, range(1, 46)))
+
+    buckets = OrderedDict()  # (b, c1, v1, c2, v2) -> list of HTML chunks
+
+    for n in range(1, 46):
+        root = ET.parse(vol_paths[n]).getroot()
+        for parent in root.iter():
+            children = list(parent)
+            i = 0
+            while i < len(children):
+                ch = children[i]
+                # Find <p> (or direct <scripCom>) declaring commentary targets
+                if ch.tag == "scripCom":
+                    scs = [ch]
+                elif ch.tag == "p":
+                    scs = [s for s in ch.iter("scripCom") if s.attrib.get("type", "Commentary") == "Commentary"]
+                else:
+                    scs = []
+                if not scs:
+                    i += 1
+                    continue
+
+                targets = []
+                for s in scs:
+                    t = parse_ccel_parsed_attr(s.attrib.get("parsed", ""))
+                    if t and t not in targets:
+                        targets.append(t)
+
+                # Collect associated commentary body: either next <div class="Commentary">
+                # or following sibling <p>/<blockquote>/<div ...> until next scripCom
+                block_els = []
+                j = i + 1
+                if j < len(children) and children[j].tag == "div" and children[j].attrib.get("class") == "Commentary":
+                    block_els.append(children[j])
+                    j += 1
+                else:
+                    while j < len(children):
+                        sib = children[j]
+                        if sib.tag == "scripCom" or (
+                            sib.tag in ("p", "div1", "div2", "div3", "div4")
+                            and any(s.attrib.get("type", "Commentary") == "Commentary" for s in sib.iter("scripCom"))
+                        ):
+                            break
+                        if sib.tag in ("div1", "div2", "div3", "div4"):
+                            break
+                        block_els.append(sib)
+                        j += 1
+
+                if targets and block_els:
+                    rendered = render_ccel_blocks(block_els)
+                    if rendered:
+                        for t in targets:
+                            # Skip empty/trivial chapter-0 stubs unless substantive prose
+                            if t[2] == 0 and len(re.sub(r"<[^>]+>", "", rendered)) < 60:
+                                continue
+                            buckets.setdefault(t, []).append(rendered)
+                i = j
+
+    rows = []
+    for (b, c1, v1, c2, v2), chunks in buckets.items():
+        # Deduplicate identical chunks if Harmony repeated a ref
+        dedup = list(dict.fromkeys(chunks))
+        body = "<hr>".join(dedup)
+        is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
+        rows.append((b, c1, v1, c2, v2, is_prec, body))
+
+    return write_module(
+        abbr="CalvinCTS-c",
+        description="John Calvin — Complete Commentaries (CTS, Fixed Formatting)",
+        detailed_info=(
+            "<h2>Calvin's Commentaries — Complete (45 Volumes)</h2>"
+            "<p><b>John Calvin</b> (1509–1564), Calvin Translation Society English edition "
+            "(1840s–1850s). Covers all 48 biblical books Calvin expounded (Pentateuch, Joshua, "
+            "Psalms, Isaiah–Malachi, Gospels–Jude).</p>"
+            "<p>Rebuilt directly from CCEL ThML XML to fix unclosed italics and broken markup "
+            "found in legacy modules, with styled lemma headers, Unicode Greek/Hebrew, separated "
+            "translator footnotes, and tappable Scripture cross-references. Public domain.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (Calvin Translation Society, 1840s–1850s). "
+            "Built directly from CCEL ThML XML (https://www.ccel.org/ccel/calvin/commentaries.html)."
+        ),
+        rows=rows,
+    )
+
+
+class TagBalanceChecker(HTMLParser):
+    VOID = {"br", "hr", "img", "input", "meta", "link"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.errors = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        if not self.stack or self.stack[-1] != tag:
+            self.errors.append(f"unexpected </{tag}> (stack={self.stack[-3:]})")
+        else:
+            self.stack.pop()
+
+
+def check_balanced_html(html_str):
+    p = TagBalanceChecker()
+    p.feed(html_str)
+    if p.errors or p.stack:
+        return p.errors + ([f"unclosed {p.stack}"] if p.stack else [])
+    return []
+
+
 def verify_all(registry):
     assert registry["file_name"] == "reformed.registry.json"
     assert registry["url"].startswith("https://")
@@ -1142,15 +1473,26 @@ def verify_all(registry):
         assert bad_md == 0, f"Markdown image left in {mod['file_name']}"
         bad_amp = con.execute("SELECT COUNT(*) FROM commentaries WHERE text LIKE '%&amp;amp;%'").fetchone()[0]
         assert bad_amp == 0, f"Double-escaped amp in {mod['file_name']}"
-        # Verify B: links exist and every link has a valid book & chapter
+        # Verify B: links and strict HTML tag balance
         link_count = 0
-        for (txt,) in con.execute("SELECT text FROM commentaries WHERE text LIKE \"%href='B:%\""):
-            for m in link_re.finditer(txt):
-                b, c, v1 = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                assert b in MAX_CHAPS and 1 <= c <= MAX_CHAPS[b] and 1 <= v1 <= 176
-                link_count += 1
+        unbalanced = []
+        for b, c, v, txt in con.execute(
+            "SELECT book_number, chapter_number_from, verse_number_from, text FROM commentaries"
+        ):
+            errs = check_balanced_html(txt)
+            if errs:
+                unbalanced.append((b, c, v, errs[:2]))
+            if "href='B:" in txt:
+                for m in link_re.finditer(txt):
+                    lb, lc, lv1 = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                    assert lb in MAX_CHAPS and 1 <= lc <= MAX_CHAPS[lb] and 1 <= lv1 <= 176
+                    link_count += 1
+        assert not unbalanced, f"Unbalanced HTML in {mod['file_name']}: {unbalanced[:5]}"
         assert link_count > 100, f"Too few Scripture links ({link_count}) in {mod['file_name']}"
-        print(f"  Verified {mod['file_name']}: {cnt} rows, {link_count} tappable B: links")
+        print(f"  Verified {mod['file_name']}: {cnt} rows, {link_count} B: links, 0 unbalanced tags")
+        if mod["file_name"] == "CalvinCTS-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt == 48, f"Expected 48 books in CalvinCTS-c, got {books_cnt}"
         if mod["file_name"] == "Ryle-c.commentaries.zip":
             mat_chaps = con.execute(
                 "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries WHERE book_number=470"
@@ -1173,6 +1515,7 @@ def verify_all(registry):
 
 def main():
     modules = [
+        build_calvin_ccel(),
         build_hodge(),
         build_ryle(),
         build_english_annotations_1657(),

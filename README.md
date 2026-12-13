@@ -17,6 +17,7 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 
 | Module | Work | Coverage | Entries | License / Source |
 |---|---|---|---|---|
+| `CalvinCTS-c` | **John Calvin** — *Complete Commentaries (45 vols, CTS)* (fixed formatting, balanced italics, footnotes) | 48 books (all books Calvin wrote) | 13,608 | Public domain ([CCEL ThML XML](https://www.ccel.org/ccel/calvin/commentaries.html)) |
 | `Hodge-c` | **Charles Hodge** — *Commentaries on Romans, 1 Corinthians & Ephesians* (1856–1864) | 3 books (Rom, 1 Cor, Eph) | 842 | Public domain |
 | `Ryle-c` | **J.C. Ryle** — *Expository Thoughts on the Gospels* (1856–1873) | 4 books (All 89 chapters: Matt–John) | 415 | Public domain ([Logia](https://github.com/jdegreef/logia)/CCEL + PD editions) |
 | `EngAnn1657-c` | **1657 English (Westminster) Annotations (3rd Ed.)** — *Annotations upon All the Books of the Old and New Testament* | 66 books (all 1,189 ch) | 27,252 | Public domain ([Berith Press](https://www.berithpress.com/annotations)) |
