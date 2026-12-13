@@ -17,7 +17,7 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 
 | Module | Edition | Features | Size | License / Source |
 |---|---|---|---|---|
-| `KJV-Max+` | **King James Version — Pure Cambridge Edition (PCE)** | PCE 1900 text overlaid on Strong's (OT & NT), English-decoded Hebrew (`TH8xxx`) & Greek (Robinson) morphology, Words of Christ in Red, translator italics, paragraphs, Psalm titles & Psalm 119 Hebrew acrostics, 6,959 original KJV marginal notes (`[1]`), **4,670 archaic KJV word definitions (`[a]`)**, and 14 Epistle colophons (`[*]`) | 3.23 MB | KJV text public domain; tagging from [CrossWire KJV2006](https://www.crosswire.org/~dmsmith/kjv2006/) |
+| `KJV` | **King James Version — Pure Cambridge Edition (PCE)** | PCE 1900 text, Strong's (OT & NT), English-decoded Hebrew (`TH8xxx`) & Greek (Robinson) morphology, Words of Christ in Red, translator italics, 1873 CPB poetry stanzas (`<t>` + `<br/>`), 66 book introductions, 3,600+ section subheadings + Psalm titles & Psalm 119 Hebrew acrostics, paragraphs, 6,959 original KJV marginal notes (`[1]`), **4,670 archaic KJV word definitions (`[a]`)**, and 14 Epistle colophons (`[*]`) | 3.4 MB | Public domain ([CrossWire KJV2006](https://www.crosswire.org/~dmsmith/kjv2006/), 1873 CPB, Matthew Henry) |
 
 ## Included Commentaries
 

@@ -2263,7 +2263,7 @@ def verify_bible_module(mod, zip_path):
         for fm in f_re.finditer(txt):
             assert (b, c, v, fm.group(1)) in fn_keys, f"Missing footnote for {(b,c,v,fm.group(1))}"
             matched_fn += 1
-        errs = check_balanced_html(txt.replace("<pb/>", "<br>"))
+        errs = check_balanced_html(txt.replace("<pb/>", "<br>").replace("<br/>", "<br>"))
         assert not errs, f"Unbalanced verse tags at {(b,c,v)}: {errs}"
     assert matched_fn == len(fn_keys), f"Footnote count mismatch: {matched_fn} in verses vs {len(fn_keys)} in DB"
 
@@ -2275,14 +2275,21 @@ def verify_bible_module(mod, zip_path):
     assert "and the Canaanites, and the Hivites" in ex2323, f"Missing PCE Exod 23:23: {ex2323}"
     c1622 = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", con.execute("SELECT text FROM verses WHERE book_number=530 AND chapter=16 AND verse=22").fetchone()[0])
     assert "Maran-atha" in c1622, f"Missing PCE 1 Cor 16:22: {c1622}"
-    ps119_title = con.execute("SELECT title FROM stories WHERE book_number=230 AND chapter=119 AND verse=1").fetchone()
-    assert ps119_title and "ALEPH" in ps119_title[0], f"Missing Ps 119:1 acrostic title: {ps119_title}"
+    ps119_title = con.execute("SELECT title FROM stories WHERE book_number=230 AND chapter=119 AND verse=1 ORDER BY order_if_several").fetchall()
+    assert any("ALEPH" in r[0] for r in ps119_title), f"Missing Ps 119:1 acrostic title: {ps119_title}"
 
     scnt = con.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+    icnt = con.execute("SELECT COUNT(*) FROM introductions").fetchone()[0]
+    pcnt = con.execute("SELECT COUNT(*) FROM verses WHERE text LIKE '%<t>%'").fetchone()[0]
     mcnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
+    assert icnt == 67, f"Expected 67 introductions (module + 66 books), got {icnt}"
+    assert scnt > 3500, f"Expected >3500 section subheadings, got {scnt}"
+    assert pcnt > 7000, f"Expected >7000 poetic <t> verses, got {pcnt}"
+    for bnum, ihtml in con.execute("SELECT book_number, introduction FROM introductions"):
+        assert not check_balanced_html(ihtml.replace("<br/>", "<br>")), f"Unbalanced intro HTML for book {bnum}"
     print(
-        f"  Verified {mod['file_name']}: {vcnt} verses, {scnt} titles, {mcnt} morph rules, "
-        f"{matched_fn} matched footnotes, 0 tag errors"
+        f"  Verified {mod['file_name']}: {vcnt} verses ({pcnt} poetic), {scnt} subheadings, "
+        f"{icnt} intros, {mcnt} morph rules, {matched_fn} matched footnotes, 0 tag errors"
     )
     con.close()
     fcon.close()
@@ -2414,12 +2421,15 @@ def verify_all(registry):
 
 
 def main():
+    # Build Henry first so KJV can reuse its 66 book introductions and section subheadings
+    henry_mod = build_henry_ccel()
+    kjv_mod = build_kjv.build_kjv_max(
+        MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, DEFAULT_HTML_STYLE, link_scripture_refs, style_lang_and_orig
+    )
     modules = [
-        build_kjv.build_kjv_max(
-            MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, DEFAULT_HTML_STYLE, link_scripture_refs, style_lang_and_orig
-        ),
+        kjv_mod,
         build_calvin_ccel(),
-        build_henry_ccel(),
+        henry_mod,
         build_poole(),
         build_gill(),
         build_trapp(),

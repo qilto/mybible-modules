@@ -829,6 +829,209 @@ def apply_pce_verse_patch(book_num, ch, v, verse_html):
     return verse_html
 
 
+USFM_BOOK_MAP = {
+    "GEN": 10, "EXO": 20, "LEV": 30, "NUM": 40, "DEU": 50, "JOS": 60, "JDG": 70, "RUT": 80,
+    "1SA": 90, "2SA": 100, "1KI": 110, "2KI": 120, "1CH": 130, "2CH": 140, "EZR": 150,
+    "NEH": 160, "EST": 190, "JOB": 220, "PSA": 230, "PRO": 240, "ECC": 250, "SNG": 260,
+    "ISA": 290, "JER": 300, "LAM": 310, "EZK": 330, "DAN": 340, "HOS": 350, "JOL": 360,
+    "AMO": 370, "OBA": 380, "JON": 390, "MIC": 400, "NAM": 410, "HAB": 420, "ZEP": 430,
+    "HAG": 440, "ZEC": 450, "MAL": 460, "MAT": 470, "MRK": 480, "LUK": 490, "JHN": 500,
+    "ACT": 510, "ROM": 520, "1CO": 530, "2CO": 540, "GAL": 550, "EPH": 560, "PHP": 570,
+    "COL": 580, "1TH": 590, "2TH": 600, "1TI": 610, "2TI": 620, "TIT": 630, "PHM": 640,
+    "HEB": 650, "JAS": 660, "1PE": 670, "2PE": 680, "1JN": 690, "2JN": 700, "3JN": 710,
+    "JUD": 720, "REV": 730,
+}
+
+
+def load_cpb_poetry(kjv_cache):
+    """Extract poetic verses & intra-verse line breaks from 1873 Cambridge Paragraph Bible USFM."""
+    zp = os.path.join(kjv_cache, "engkjvcpb_usfm.zip")
+    if not os.path.exists(zp):
+        req = urllib.request.Request(
+            "https://ebible.org/Scriptures/engkjvcpb_usfm.zip",
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=60) as r:
+            open(zp, "wb").write(r.read())
+
+    poetry = {}  # (book_num, ch, v) -> list of plain poetic lines
+    with zipfile.ZipFile(zp) as zf:
+        for fn in zf.namelist():
+            if not fn.endswith((".usfm", ".sfm")):
+                continue
+            raw = zf.read(fn).decode("utf-8", errors="replace")
+            m_id = re.search(r"^\\id\s+([A-Z0-9]{3})\b", raw, re.M)
+            if not m_id or m_id.group(1) not in USFM_BOOK_MAP:
+                continue
+            bnum = USFM_BOOK_MAP[m_id.group(1)]
+            cur_c = 0
+            cur_v = 0
+            in_q = False
+            v_lines = []
+
+            def flush_cpb():
+                nonlocal cur_v, v_lines
+                if cur_c > 0 and cur_v > 0 and v_lines:
+                    poetry[(bnum, cur_c, cur_v)] = v_lines
+                cur_v = 0
+                v_lines = []
+
+            def clean_usfm_line(s):
+                s = re.sub(r"\\f\s.*?\\f\*", "", s)
+                s = re.sub(r"\\x\s.*?\\x\*", "", s)
+                s = re.sub(r"\\[a-z0-9]+\*?", "", s)
+                return re.sub(r"\s+", " ", s).strip()
+
+            for line in raw.splitlines():
+                ls = line.strip()
+                if not ls:
+                    continue
+                if ls.startswith("\\c "):
+                    flush_cpb()
+                    m_c = re.match(r"^\\c\s+(\d+)", ls)
+                    if m_c:
+                        cur_c = int(m_c.group(1))
+                    in_q = False
+                elif re.match(r"^\\q[1-4]?\b", ls):
+                    in_q = True
+                    rest = re.sub(r"^\\q[1-4]?\s*", "", ls)
+                    if rest and cur_v > 0:
+                        cleaned = clean_usfm_line(rest)
+                        if cleaned:
+                            v_lines.append(cleaned)
+                elif re.match(r"^\\(?:p|m|s|b|li|d|nb|pc|pi)\b", ls):
+                    in_q = False
+                elif ls.startswith("\\v "):
+                    flush_cpb()
+                    m_v = re.match(r"^\\v\s+(\d+)\s*(.*)$", ls)
+                    if m_v and in_q:
+                        cur_v = int(m_v.group(1))
+                        cleaned = clean_usfm_line(m_v.group(2))
+                        if cleaned:
+                            v_lines.append(cleaned)
+            flush_cpb()
+    return poetry
+
+
+def apply_poetry_formatting(verse_html, cpb_lines):
+    """Wrap poetic verse in <t>...</t> and insert <br/> at safe top-level CPB line breaks."""
+    lead_pb = ""
+    body = verse_html
+    if body.startswith("<pb/>"):
+        lead_pb = "<pb/>"
+        body = body[5:].lstrip()
+
+    # Insert <br/> before subsequent poetic lines when we can find an exact top-level word match
+    if len(cpb_lines) >= 2:
+        # Walk top-level text positions (depth == 0, outside <S>/<m>/<f>/<J>/<i>)
+        # Split body into tokens keeping track of tag depth
+        tokens = re.split(r"(<[^>]+>)", body)
+        search_start_tok = 0
+        for line_txt in cpb_lines[1:]:
+            target_words = [w.lower() for w in re.findall(r"[A-Za-z]+", line_txt)[:3]]
+            if len(target_words) < 2:
+                continue
+            # Build sequence of (tok_idx, char_pos_in_tok, word_lower) at depth 0 (outside <S>/<m>/<f>)
+            words_pos = []
+            skip_tag = None
+            open_inline = 0
+            for ti in range(search_start_tok, len(tokens)):
+                tk = tokens[ti]
+                if not tk:
+                    continue
+                if tk.startswith("<"):
+                    if tk in ("<S>", "<m>", "<f>"):
+                        skip_tag = tk[1]
+                    elif skip_tag and tk == f"</{skip_tag}>":
+                        skip_tag = None
+                    elif tk in ("<J>", "<i>"):
+                        open_inline += 1
+                    elif tk in ("</J>", "</i>") and open_inline > 0:
+                        open_inline -= 1
+                    continue
+                if skip_tag:
+                    continue
+                for wm in re.finditer(r"[A-Za-z]+", tk):
+                    words_pos.append((ti, wm.start(), wm.group(0).lower(), open_inline))
+
+            # Locate target_words sequence
+            found_idx = None
+            tlen = len(target_words)
+            for wi in range(1, len(words_pos) - tlen + 1):
+                if [words_pos[wi + k][2] for k in range(tlen)] == target_words:
+                    found_idx = wi
+                    break
+            if found_idx is not None:
+                ti, cpos, _, inl = words_pos[found_idx]
+                if inl == 0:
+                    # Insert <br/> cleanly right before this word
+                    tk = tokens[ti]
+                    tokens[ti] = tk[:cpos].rstrip() + "<br/>" + tk[cpos:]
+                    search_start_tok = ti + 1
+                else:
+                    # Inside <J> or <i>: place <br/> right before the opening tag immediately preceding ti
+                    ins_ti = ti
+                    while ins_ti > 0 and tokens[ins_ti - 1] in ("<J>", "<i>"):
+                        ins_ti -= 1
+                    if cpos == 0 and ins_ti > 0:
+                        tokens[ins_ti - 1] = tokens[ins_ti - 1].rstrip() + "<br/>"
+                        search_start_tok = ti + 1
+        body = "".join(tokens)
+
+    return f"{lead_pb}<t>{body}</t>"
+
+
+def load_henry_intros_and_headings(cache_dir):
+    """Load 66 book introductions and ~3,500 section subheadings from built Henry SQLite3."""
+    henry_db = os.path.join(cache_dir, "Henry.commentaries.SQLite3")
+    intros = {}
+    headings = []  # (book_num, ch, v, title)
+    if not os.path.exists(henry_db):
+        return intros, headings
+    con = sqlite3.connect(henry_db)
+    for bnum, txt in con.execute("SELECT book_number, text FROM commentaries WHERE chapter_number_from=0"):
+        intros[bnum] = txt
+
+    # Collect first <h4> heading per passage (from content_fragments + single-verse rows)
+    seen_pos = set()
+    h4_re = re.compile(r"<h4>(?:<font[^>]*>)?(.*?)(?:</font>)?</h4>", re.S)
+
+    def clean_heading(raw_h):
+        h = html.unescape(re.sub(r"<[^>]+>", "", raw_h)).strip()
+        # Strip parenthetical dates like '(B.C. 4004.)' or '(A.D. 58.)'
+        h = re.sub(r"\s*\((?:B\.?\s*C\.?|A\.?\s*D\.?)[^)]*\)", "", h, flags=re.I).strip()
+        h = h.rstrip(".").strip()
+        return h
+
+    # Fragments encode exact starting verse in id: p_{b}_{c1}_{v1}_{v2}
+    if con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='content_fragments'").fetchone():
+        for fid, fhtml in con.execute("SELECT id, fragment FROM content_fragments"):
+            m_id = re.match(r"^p_(\d+)_(\d+)_(\d+)_(\d+)$", fid)
+            if not m_id:
+                continue
+            b, c, v = int(m_id.group(1)), int(m_id.group(2)), int(m_id.group(3))
+            mh = h4_re.search(fhtml)
+            if mh and (b, c, v) not in seen_pos:
+                title = clean_heading(mh.group(1))
+                if title and len(title) <= 140:
+                    seen_pos.add((b, c, v))
+                    headings.append((b, c, v, title))
+
+    for b, c, v, txt in con.execute(
+        "SELECT book_number, chapter_number_from, verse_number_from, text "
+        "FROM commentaries WHERE chapter_number_from > 0 AND verse_number_from > 0 AND text NOT LIKE '<!-- INCLUDE%'"
+    ):
+        mh = h4_re.search(txt)
+        if mh and (b, c, v) not in seen_pos:
+            title = clean_heading(mh.group(1))
+            if title and len(title) <= 140:
+                seen_pos.add((b, c, v))
+                headings.append((b, c, v, title))
+
+    con.close()
+    return intros, headings
+
+
 def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style, link_fn, style_fn):
     kjv_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/kjv_cache"
     os.makedirs(kjv_cache, exist_ok=True)
@@ -1082,8 +1285,27 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     walk(root)
     flush_verse()
 
-    # Build KJV-Max+.SQLite3 (Bible) + KJV-Max+.commentaries.SQLite3 (Footnotes)
-    abbr = "KJV-Max+"
+    # Apply 1873 Cambridge Paragraph Bible poetry formatting (<t>...</t> + <br/>)
+    cpb_poetry = load_cpb_poetry(kjv_cache)
+    poetic_applied = 0
+    for idx_v, (b, c, v, txt) in enumerate(verses):
+        if (b, c, v) in cpb_poetry:
+            verses[idx_v] = (b, c, v, apply_poetry_formatting(txt, cpb_poetry[(b, c, v)]))
+            poetic_applied += 1
+
+    # Merge 66 Book Introductions + ~3,500 Section Subheadings from Matthew Henry
+    book_intros, henry_headings = load_henry_intros_and_headings(cache_dir)
+    story_orders = {}
+    for b, c, v, ord_i, _ in stories:
+        story_orders[(b, c, v)] = max(story_orders.get((b, c, v), 0), ord_i)
+    for b, c, v, title in henry_headings:
+        # Place Matthew Henry subheading before canonical Psalm title or as primary subheading
+        next_ord = story_orders.get((b, c, v), 0) + 1
+        story_orders[(b, c, v)] = next_ord
+        stories.append((b, c, v, next_ord, title))
+
+    # Build KJV.SQLite3 (Bible) + KJV.commentaries.SQLite3 (Footnotes)
+    abbr = "KJV"
     bible_db_name = f"{abbr}.SQLite3"
     fn_db_name = f"{abbr}.commentaries.SQLite3"
     zip_name = f"{abbr}.zip"
@@ -1106,7 +1328,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     cur.execute("CREATE TABLE introductions (book_number NUMERIC, introduction TEXT, PRIMARY KEY (book_number))")
     cur.execute("CREATE TABLE morphology_indications (indication TEXT, applicable_to TEXT, language TEXT, meaning TEXT)")
 
-    description = "King James Version — Pure Cambridge Edition (Strong's, Morphology, Red Letter, Footnotes & Archaic Word Notes)"
+    description = "King James Version — Pure Cambridge Edition (Strong's, Morphology, Red Letter, Poetry, Subheadings, Intros, Footnotes & Archaic Word Notes)"
     detailed_info = (
         "<h2>Holy Bible — King James Version (Pure Cambridge Edition)</h2>"
         "<p>Full-featured study edition combining the <b>Pure Cambridge Edition (PCE 1900)</b> "
@@ -1116,17 +1338,22 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
         "• <b>Hebrew &amp; Greek Morphology</b> (Robinson NT + 135 Hebrew OT verb stems/moods decoded in English)<br/>"
         "• <b>Words of Christ in Red</b> (&lt;J&gt;)<br/>"
         "• <b>Translator Italics</b> (&lt;i&gt;)<br/>"
+        "• <b>Poetic Stanza Formatting</b> (&lt;t&gt; indents from the 1873 Cambridge Paragraph Bible)<br/>"
+        "• <b>Section Subheadings</b> across all 66 books + canonical Psalm titles &amp; Psalm 119 Hebrew acrostics<br/>"
+        "• <b>66 Book Introductions</b> (Matthew Henry)<br/>"
         "• <b>Original 1611/1769 KJV Marginal Footnotes</b> ([1], [2])<br/>"
         "• <b>Archaic KJV Word Definitions</b> ([a], [b]) — inline clickable glosses for obsolete and shifted-meaning words<br/>"
-        "• <b>Paragraph Breaks</b>, <b>Psalm Titles</b>, <b>Psalm 119 Hebrew Acrostics</b>, and <b>Epistle Colophons</b> ([*])</p>"
-        "<p>KJV text public domain; Strong's/morphology tagging from CrossWire KJV2006.</p>"
+        "• <b>Paragraph Breaks</b> and <b>Epistle Colophons</b> ([*])</p>"
+        "<p>KJV text public domain; Strong's/morphology tagging from CrossWire KJV2006; "
+        "poetry layout from 1873 Cambridge Paragraph Bible (Scrivener); book introductions and "
+        "section headings from Matthew Henry (public domain).</p>"
     )
     info_rows = [
         ("language", "en"),
         ("description", description),
         ("detailed_info", detailed_info),
-        ("origin", f"{update_date} Built from CrossWire KJV2006 OSIS XML (https://www.crosswire.org/~dmsmith/kjv2006/)."),
-        ("history_of_changes", f"({update_date}) Initial release."),
+        ("origin", f"{update_date} Built from CrossWire KJV2006 OSIS XML + PCE 1900 + 1873 CPB USFM + Matthew Henry PD intros/headings."),
+        ("history_of_changes", f"({update_date}) Renamed to KJV; added 66 book introductions, 3,500+ section subheadings, and 1873 CPB poetry formatting."),
         ("chapter_string", "Chapter"),
         ("chapter_string_ps", "Psalm"),
         ("introduction_string", "Introduction"),
@@ -1147,6 +1374,8 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     cur.execute("CREATE UNIQUE INDEX stories_index ON stories (book_number, chapter, verse, order_if_several)")
 
     cur.execute("INSERT INTO introductions VALUES (0, ?)", (detailed_info,))
+    for bnum, intro_html in sorted(book_intros.items()):
+        cur.execute("INSERT INTO introductions VALUES (?, ?)", (bnum, intro_html))
 
     morph_rows = build_robinson_morph_rows() + load_hebrew_morph_rows(kjv_cache)
     # Deduplicate across both tables
@@ -1165,7 +1394,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     cur.execute("VACUUM")
     con.close()
 
-    # 2. Bundled Footnotes SQLite3 (KJV-Max+.commentaries.SQLite3)
+    # 2. Bundled Footnotes SQLite3 (KJV.commentaries.SQLite3)
     fcon = sqlite3.connect(fn_db_path)
     fcur = fcon.cursor()
     fcur.execute("CREATE TABLE info (name TEXT, value TEXT)")
@@ -1177,14 +1406,14 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     )
     fn_info = [
         ("language", "en"),
-        ("description", "KJV-Max+ Marginal Footnotes & Archaic Word Glossary"),
+        ("description", "KJV Marginal Footnotes & Archaic Word Glossary"),
         (
             "detailed_info",
-            "<h2>KJV-Max+ Footnotes</h2>"
-            "<p>Bundled footnote module for <b>KJV-Max+</b> containing 1611/1769 KJV marginal notes ([1]), "
-            "archaic KJV word definitions ([a]), and Epistle colophons ([c]).</p>",
+            "<h2>KJV Footnotes</h2>"
+            "<p>Bundled footnote module for <b>KJV</b> containing 1611/1769 KJV marginal notes ([1]), "
+            "archaic KJV word definitions ([a]), and Epistle colophons ([*]).</p>",
         ),
-        ("origin", f"{update_date} Bundled with KJV-Max+ from CrossWire KJV2006 + curated KJV archaic glossary."),
+        ("origin", f"{update_date} Bundled with KJV from CrossWire KJV2006 + curated KJV archaic glossary."),
         ("history_of_changes", f"({update_date}) Initial release."),
         ("is_footnotes", "true"),
         ("html_style", default_html_style),
@@ -1202,7 +1431,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     fcur.execute("VACUUM")
     fcon.close()
 
-    # 3. Bundle BOTH .SQLite3 files inside KJV-Max+.zip (MyBible native Bible+footnotes bundle)
+    # 3. Bundle BOTH .SQLite3 files inside KJV.zip (MyBible native Bible+footnotes bundle)
     os.makedirs(mod_dir, exist_ok=True)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         zf.write(bible_db_path, arcname=bible_db_name)
@@ -1213,15 +1442,18 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     archaic_cnt = sum(1 for _, _, _, mk, _ in footnotes if mk[1].isalpha())
     col_cnt = sum(1 for _, _, _, mk, _ in footnotes if mk == "[*]")
     print(
-        f"Built {zip_name}: {len(verses)} verses, {len(stories)} titles, "
-        f"{len(morph_map)} morph codes, {len(footnotes)} footnotes "
+        f"Built {zip_name}: {len(verses)} verses ({poetic_applied} poetic), {len(stories)} subheadings, "
+        f"{len(book_intros)} book intros, {len(morph_map)} morph codes, {len(footnotes)} footnotes "
         f"(margin={margin_cnt}, archaic={archaic_cnt}, colophon={col_cnt}), {size_kb:.1f} KB"
     )
     return {
-        "download_url": f"{base_raw}/modules/{zip_name.replace('+', '%2B')}",
+        "download_url": f"{base_raw}/modules/{zip_name}",
         "file_name": zip_name,
         "language_code": "en",
         "description": description,
         "update_date": update_date,
-        "update_info": f"({update_date}) Initial release: Strong's, OT/NT morphology, red letter, KJV marginal footnotes, archaic word glosses, paragraphs, Psalm titles & acrostics",
+        "update_info": (
+            f"({update_date}) Pure Cambridge Edition KJV with Strong's, OT/NT morphology, red letter, "
+            "poetry stanzas, 66 book introductions, 3,600+ section subheadings, KJV marginal footnotes, and archaic word glosses"
+        ),
     }
