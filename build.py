@@ -51,24 +51,39 @@ NUM_TO_SHORT = {num: short for num, _, short, _ in BOOKS}
 MAX_CHAPS = {num: chaps for num, _, _, chaps in BOOKS}
 
 # Theme-aware CSS (MyBible substitutes %COLOR_*% for active Light/Dark/Sepia theme)
+# Theme-aware 5-color CSS (MyBible substitutes %COLOR_*% for Light/Dark/Sepia themes)
 DEFAULT_HTML_STYLE = (
-    "body{line-height:1.55;}"
-    "p{margin:0.45em 0;}"
-    "p.entry{margin:0.65em 0 0.55em 0;}"
-    "h4{margin:0.85em 0 0.35em 0;font-size:1.03em;color:%COLOR_BLUE%;"
-    "border-bottom:1px solid %COLOR_GREY%;padding-bottom:0.15em;}"
-    ".lemma{font-weight:bold;color:%COLOR_BLUE%;}"
-    ".verse-text{margin:0.25em 0 0.7em 0;padding:0.45em 0.7em;"
+    "body{line-height:1.58;}"
+    "p{margin:0.48em 0;}"
+    "p.entry{margin:0.8em 0 0.5em 0;padding-left:0.55em;border-left:3px solid %COLOR_GREEN%;}"
+    "p.commentary_header{margin:1.0em 0 0.45em 0;padding:0.15em 0 0.15em 0.5em;"
+    "border-left:4px solid %COLOR_RED%;font-size:1.12em;color:%COLOR_RED%;}"
+    "a.commentary_header{color:%COLOR_RED%;font-weight:bold;text-decoration:none;}"
+    "p.break_between_articles{border-top:1px solid %COLOR_GREY%;margin:1.05em 0 0.65em 0;height:1px;}"
+    "h4{margin:0.95em 0 0.4em 0;font-size:1.05em;color:%COLOR_RED%;"
+    "border-bottom:1px solid %COLOR_RED%;padding-bottom:0.15em;}"
+    ".lemma{font-weight:bold;color:%COLOR_GREEN%;}"
+    ".verse-text{margin:0.3em 0 0.75em 0;padding:0.45em 0.7em;"
     "border-left:3px solid %COLOR_BLUE%;font-style:italic;color:%COLOR_GREY%;}"
-    ".lang{font-style:italic;color:%COLOR_PURPLE%;}"
-    ".heb,.grk{color:%COLOR_PURPLE%;}"
+    ".lang,.heb,.grk{color:%COLOR_PURPLE%;}"
+    ".lang{font-style:italic;}"
     ".fn{font-size:0.78em;color:%COLOR_GREY%;}"
-    ".footnotes{margin-top:0.75em;padding-top:0.45em;border-top:1px solid %COLOR_GREY%;"
+    ".footnotes{margin-top:0.85em;padding-top:0.45em;border-top:1px solid %COLOR_GREY%;"
     "font-size:0.9em;color:%COLOR_GREY%;}"
-    ".footnotes p{margin:0.25em 0;}"
-    "hr{border:0;border-top:1px solid %COLOR_GREY%;margin:0.8em 0;}"
+    ".footnotes p{margin:0.3em 0;}"
+    "hr{border:0;border-top:1px solid %COLOR_GREY%;margin:0.85em 0;}"
     "a{color:%COLOR_BLUE%;text-decoration:none;}"
 )
+
+
+def fmt_lemma(text):
+    """Render a lemma with both CSS class and native MyBible <font> color."""
+    return f"<span class='lemma'><b><font color='%COLOR_GREEN%'>{text}</font></b></span>"
+
+
+def fmt_heading(text):
+    """Render a section heading with native MyBible <font> color."""
+    return f"<h4><font color='%COLOR_RED%'>{text}</font></h4>"
 
 # Scripture cross-reference aliases -> MyBible book_number
 BOOK_ALIASES = {
@@ -214,25 +229,128 @@ def link_scripture_refs(html_str):
     return "".join(out)
 
 
-def style_lang_labels(html_str):
-    """Subtly style linguistic markers (Heb., Greek:, Gr.) in text nodes."""
+_GREEK_HEB_RE = re.compile(r"([\u0370-\u03FF\u1F00-\u1FFF]+|[\u0590-\u05FF]+)")
+_ABBREV_END_RE = re.compile(
+    r"(?:\b(?:Gen|Exod|Exo|Lev|Levit|Num|Numb|Deut|Deu|Josh|Judg|Jud|Sam|Kin|King|Kings|"
+    r"Chr|Chron|Neh|Nehem|Est|Esth|Ps|Psa|Psal|Prov|Pro|Eccl|Eccles|Cant|Isa|Isai|Esa|Jer|Jerem|"
+    r"Lam|Ezek|Eze|Dan|Hos|Obad|Jon|Mic|Nah|Hab|Zeph|Hag|Zech|Zach|Mal|Mat|Matt|Matth|Mar|Luk|"
+    r"Joh|Act|Rom|Cor|Corinth|Gal|Eph|Ephes|Phil|Col|Thes|Thess|Tim|Tit|Phlm|Philem|Heb|Hebr|"
+    r"Jam|Jas|Pet|Rev|Revel|Apoc|ch|chap|chaps|ver|vers|vs|v|vv|St|Dr|Mr|Mrs|Ms|viz|etc|cf|"
+    r"lib|cap|fol|tom|vol|vols|p|pp|ed|tr|Fr|Lat|Gr|Gk|Sept|LXX|Chald|Syr|Arab|MSS|MS|No|"
+    r"A\.D|B\.C|i\.e|e\.g|[A-Z])\.)$",
+    re.I,
+)
+
+
+def style_lang_and_orig(html_str):
+    """Color linguistic labels (Heb., Greek:, Gr.) and Greek/Hebrew Unicode words in purple."""
     parts = _TAG_SPLIT_RE.split(html_str)
-    in_anchor = False
+    skip_depth = 0
     out = []
-    pat = re.compile(r"\b(Heb\.|Greek:|Gr\.)")
+    label_pat = re.compile(r"\b(Heb\.|Greek:|Gr\.)")
     for part in parts:
+        if not part:
+            continue
         if part.startswith("<"):
             low = part.lower()
-            if low.startswith("<a "):
-                in_anchor = True
-            elif low.startswith("</a"):
-                in_anchor = False
+            if low.startswith(("<a ", "<a>", "<font ", "<span class='heb'", "<span class='grk'", "<span class='lang'")):
+                skip_depth += 1
+            elif low.startswith(("</a", "</font", "</span")) and skip_depth > 0:
+                skip_depth -= 1
             out.append(part)
-        elif in_anchor:
+        elif skip_depth > 0:
             out.append(part)
         else:
-            out.append(pat.sub(r"<span class='lang'>\1</span>", part))
+            s = label_pat.sub(r"<span class='lang'><font color='%COLOR_PURPLE%'>\1</font></span>", part)
+            s = _GREEK_HEB_RE.sub(r"<font color='%COLOR_PURPLE%'>\1</font>", s)
+            out.append(s)
     return "".join(out)
+
+
+def split_long_para_html(p_open_tag, inner_html, threshold=850, target=600):
+    """Break overly long <p> blocks at safe top-level sentence boundaries for mobile readability."""
+    plain_total = len(re.sub(r"<[^>]+>", "", inner_html))
+    if plain_total <= threshold:
+        return f"{p_open_tag}{inner_html}</p>"
+
+    tokens = _TAG_SPLIT_RE.split(inner_html)
+    chunks = []
+    cur = []
+    cur_plain = 0
+    depth = 0
+    void_tags = {"br", "hr", "img"}
+
+    for tok in tokens:
+        if not tok:
+            continue
+        if tok.startswith("<"):
+            cur.append(tok)
+            m_open = re.match(r"^<([a-zA-Z0-9]+)(?:\s[^>]*)?>$", tok)
+            m_close = re.match(r"^</([a-zA-Z0-9]+)\s*>$", tok)
+            if m_open and m_open.group(1).lower() not in void_tags:
+                depth += 1
+            elif m_close and depth > 0:
+                depth -= 1
+            continue
+
+        if depth > 0:
+            cur.append(tok)
+            cur_plain += len(tok)
+            continue
+
+        # Split text node at sentence endings when cur_plain >= target
+        pos = 0
+        for m in re.finditer(r"([.!?][\"”’\)\]]*)\s+(?=[A-Z“\"(\[])", tok):
+            seg = tok[pos : m.end(1)]
+            before_space = "".join(cur) + seg
+            plain_so_far = cur_plain + len(seg)
+            if plain_so_far >= target and not _ABBREV_END_RE.search(re.sub(r"<[^>]+>", "", before_space).strip()):
+                cur.append(seg)
+                chunks.append("".join(cur).strip())
+                cur = []
+                cur_plain = 0
+                pos = m.end()
+        rem = tok[pos:]
+        if rem:
+            cur.append(rem)
+            cur_plain += len(rem)
+
+    tail = "".join(cur).strip()
+    if tail:
+        # Avoid tiny orphan tail (<140 plain chars)
+        if chunks and len(re.sub(r"<[^>]+>", "", tail)) < 140:
+            chunks[-1] = chunks[-1] + " " + tail
+        else:
+            chunks.append(tail)
+
+    if len(chunks) <= 1:
+        return f"{p_open_tag}{inner_html}</p>"
+
+    res = [f"{p_open_tag}{chunks[0]}</p>"]
+    for c in chunks[1:]:
+        res.append(f"<p>{c}</p>")
+    return "".join(res)
+
+
+def postprocess_article(html_str):
+    """Apply purple Greek/Hebrew coloring and mobile paragraph chunking to a finished article."""
+    html_str = style_lang_and_orig(html_str)
+    # Chunk long <p> / <p class='entry'> blocks outside <div class='footnotes'>
+    fn_idx = html_str.find("<div class='footnotes'>")
+    body = html_str[:fn_idx] if fn_idx != -1 else html_str
+    fn_tail = html_str[fn_idx:] if fn_idx != -1 else ""
+    body = re.sub(
+        r"(<p(?:\s+class='entry')?>)(.*?)</p>",
+        lambda m: split_long_para_html(m.group(1), m.group(2)),
+        body,
+        flags=re.S,
+    )
+    return body + fn_tail
+
+
+def style_lang_labels(html_str):
+    """Backward-compatible alias; coloring now runs uniformly in postprocess_article."""
+    return html_str
 
 
 def fetch_cached(url, filename):
@@ -343,12 +461,16 @@ def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFA
     )
 
     rows_sorted = sorted(rows, key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
+    rows_processed = [
+        (b, c1, v1, c2, v2, is_prec, postprocess_article(txt))
+        for (b, c1, v1, c2, v2, is_prec, txt) in rows_sorted
+    ]
     cur.executemany(
         "INSERT INTO commentaries "
         "(book_number, chapter_number_from, verse_number_from, "
         "chapter_number_to, verse_number_to, is_preceding, text) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        rows_sorted,
+        rows_processed,
     )
     cur.execute(
         "CREATE INDEX commentaries_index ON commentaries "
@@ -381,31 +503,30 @@ def format_hodge_html(raw_html):
     if not paras:
         paras = [cleaned]
     out = []
+    footnotes = []
     for idx, p in enumerate(paras):
         p = p.strip()
         if not p:
             continue
         plain = re.sub(r"<[^>]+>", "", p).strip()
-        # Promote short ALL-CAPS section headers (CONTENTS., THE SALUTATION., I. CORINTHIANS., etc.)
-        if len(plain) <= 180 and plain.isupper() and any(c.isalpha() for c in plain):
-            title = plain.rstrip(".").title()
-            out.append(f"<h4>{title}</h4>")
+        if plain.startswith("* "):
+            footnotes.append(f"<p>{p}</p>")
             continue
-        # On first body paragraph, highlight leading verse lemma before '.—' or '—' or short opening quote
+        if len(plain) <= 180 and plain.isupper() and any(c.isalpha() for c in plain):
+            out.append(fmt_heading(plain.rstrip(".").title()))
+            continue
         if idx == 0:
-            m_dash = re.match(r"^([^<]{3,140}?)\.?[—–-]{1,2}\s*(.+)$", p, re.S)
+            m_dash = re.match(r"^([^<]{3,160}?)\.?[—–-]{1,2}\s*(.+)$", p, re.S)
             if m_dash:
-                lemma = m_dash.group(1).strip()
-                rest = m_dash.group(2).strip()
-                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {rest}</p>")
+                out.append(f"<p class='entry'>{fmt_lemma(m_dash.group(1).strip())} — {m_dash.group(2).strip()}</p>")
                 continue
-            m_sent = re.match(r"^([^<]{3,110}?\.)\s+([A-Z].+)$", p, re.S)
-            if m_sent and len(m_sent.group(1)) <= 90:
-                lemma = m_sent.group(1).rstrip(".")
-                rest = m_sent.group(2).strip()
-                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {rest}</p>")
+            m_sent = re.match(r"^([^<]{3,140}?\.)\s+([A-Z].+)$", p, re.S)
+            if m_sent and len(m_sent.group(1)) <= 120:
+                out.append(f"<p class='entry'>{fmt_lemma(m_sent.group(1).rstrip('.'))} — {m_sent.group(2).strip()}</p>")
                 continue
         out.append(f"<p>{p}</p>")
+    if footnotes:
+        out.append(f"<div class='footnotes'>{''.join(footnotes)}</div>")
     return link_scripture_refs("".join(out))
 
 
@@ -456,11 +577,11 @@ def format_ryle_html(raw_html):
         if not body:
             continue
         if tag == "h4":
-            out.append(f"<h4>{body}</h4>")
+            out.append(fmt_heading(body))
             continue
         plain = re.sub(r"<[^>]+>", "", body).strip()
         if re.fullmatch(r"NOTES\.?(?:\s+[A-Z0-9.,\s:-]+)?", plain, re.I) and len(plain) <= 60:
-            out.append(f"<hr><h4>{plain.rstrip('.').title()}</h4>")
+            out.append(f"<hr>{fmt_heading(plain.rstrip('.').title())}")
             continue
         if first_p:
             body = normalize_small_caps_start(body)
@@ -470,7 +591,7 @@ def format_ryle_html(raw_html):
         if m_note:
             lemma = m_note.group(1).strip().rstrip(".")
             rest = m_note.group(2).strip()
-            out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {rest}</p>")
+            out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {rest}</p>")
             continue
         out.append(f"<p>{body}</p>")
     return link_scripture_refs("".join(out))
@@ -731,19 +852,28 @@ def balance_inline_tags(frag):
     return "".join(out)
 
 
+_MID_BERITH_LEMMA_RE = re.compile(r"\s+(?=(?:<(?:em|i|strong|b)>\s*)*\{[^}]{1,200}\})")
+
+
 def format_berith_para(bhtml):
-    """Turn leading '{phrase}' lemma into crisp bold colored span and link refs."""
-    m = BERITH_LEMMA_RE.match(bhtml.strip())
-    if m:
-        lemma_plain = re.sub(r"<[^>]+>", "", m.group("lemma")).strip()
-        rest = balance_inline_tags(m.group("rest").strip())
-        if rest:
-            out = f"<p class='entry'><span class='lemma'>{lemma_plain}</span> — {rest}</p>"
+    """Turn leading and inline '{phrase}' lemmas into styled green lemma entries and link refs."""
+    segs = _MID_BERITH_LEMMA_RE.split(bhtml.strip())
+    rendered = []
+    for seg in segs:
+        seg = seg.strip()
+        if not seg:
+            continue
+        m = BERITH_LEMMA_RE.match(seg)
+        if m:
+            lemma_plain = re.sub(r"<[^>]+>", "", m.group("lemma")).strip()
+            rest = balance_inline_tags(m.group("rest").strip())
+            if rest:
+                rendered.append(f"<p class='entry'>{fmt_lemma(lemma_plain)} — {rest}</p>")
+            else:
+                rendered.append(f"<p class='entry'>{fmt_lemma(lemma_plain)}</p>")
         else:
-            out = f"<p class='entry'><span class='lemma'>{lemma_plain}</span></p>"
-    else:
-        out = f"<p>{balance_inline_tags(bhtml)}</p>"
-    return style_lang_labels(link_scripture_refs(out))
+            rendered.append(f"<p>{balance_inline_tags(seg)}</p>")
+    return link_scripture_refs("".join(rendered))
 
 
 def build_english_annotations_1657():
@@ -809,7 +939,7 @@ def build_english_annotations_1657():
 
                 if cur_c == 0:
                     if tag in ("h1", "h2", "h3", "h4"):
-                        book_intro.append(f"<h4>{plain}</h4>")
+                        book_intro.append(fmt_heading(plain))
                     else:
                         book_intro.append(format_berith_para(bhtml))
                 else:
@@ -823,12 +953,12 @@ def build_english_annotations_1657():
                         cur_v_parts.append(format_berith_para(body))
                     elif cur_v is not None:
                         if tag in ("h1", "h2", "h3", "h4"):
-                            cur_v_parts.append(f"<h4>{plain}</h4>")
+                            cur_v_parts.append(fmt_heading(plain))
                         else:
                             cur_v_parts.append(format_berith_para(bhtml))
                     else:
                         if tag in ("h1", "h2", "h3", "h4"):
-                            chap_intro.append(f"<h4>{plain}</h4>")
+                            chap_intro.append(fmt_heading(plain))
                         else:
                             chap_intro.append(format_berith_para(bhtml))
 
@@ -891,7 +1021,7 @@ def format_dutch_verse(raw_text):
                 last_phrase = t
 
     if not notes:
-        return style_lang_labels(link_scripture_refs(f"<p>{html.escape(cleaned)}</p>"))
+        return link_scripture_refs(f"<div class='verse-text'>{html.escape(cleaned)}</div>")
 
     parts = []
     verse_line = " ".join(verse_words)
@@ -901,10 +1031,10 @@ def format_dutch_verse(raw_text):
     for lemma, note_body in notes:
         note_html = html.escape(note_body)
         if lemma:
-            parts.append(f"<p class='entry'><span class='lemma'>{html.escape(lemma)}</span> — {note_html}</p>")
+            parts.append(f"<p class='entry'>{fmt_lemma(html.escape(lemma))} — {note_html}</p>")
         else:
             parts.append(f"<p class='entry'>{note_html}</p>")
-    return style_lang_labels(link_scripture_refs("".join(parts)))
+    return link_scripture_refs("".join(parts))
 
 
 def build_dutch_1657():
@@ -953,7 +1083,7 @@ def build_dutch_1657():
                     f"<p>{link_scripture_refs(html.escape(p))}</p>" for p in chap_intro_parts if p
                 )
                 if joined:
-                    rows.append((book_num, cur_chap, 0, cur_chap, 0, 1, f"<h4>Chapter {cur_chap} Argument</h4>{joined}"))
+                    rows.append((book_num, cur_chap, 0, cur_chap, 0, 1, f"{fmt_heading(f'Chapter {cur_chap} Argument')}{joined}"))
             chap_intro_parts = []
 
         for raw_line in text.splitlines():
@@ -969,7 +1099,7 @@ def build_dutch_1657():
                     joined = "".join(
                         f"<p>{link_scripture_refs(html.escape(p))}</p>" for p in book_intro_parts if p
                     )
-                    rows.append((book_num, 0, 0, 0, 0, 1, f"<h4>Argument of the Book</h4>{joined}"))
+                    rows.append((book_num, 0, 0, 0, 0, 1, f"{fmt_heading('Argument of the Book')}{joined}"))
                     book_intro_parts = []
                 cur_chap = int(line.split()[1])
             elif line.startswith("\\s "):
@@ -1052,14 +1182,14 @@ def format_diodati_html(raw_html):
             continue
         # Split on '[Lemma]' markers (ignoring '[…]')
         chunks = re.split(r"(\[(?!…\])[^\]]{1,90}\])", p)
-        # First chunk often starts with 'Lemma] note text'
+        # First chunk often starts with 'Lemma] note text' or 'Lemma) note text'
         first = chunks[0].strip()
         if first:
-            m_first = re.match(r"^([^\]<]{1,90})\]\s*(.*)$", first, re.S)
-            if m_first:
+            m_first = re.match(r"^([^\]\)<]{1,90})[\]\)]\s*(.*)$", first, re.S)
+            if m_first and "(" not in m_first.group(1):
                 lemma = normalize_small_caps_start(m_first.group(1).strip())
                 body = m_first.group(2).strip()
-                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {body}</p>")
+                out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {body}</p>")
             else:
                 out.append(f"<p>{first}</p>")
         # Remaining pairs: '[Lemma]' + following note text
@@ -1068,11 +1198,11 @@ def format_diodati_html(raw_html):
             lemma = chunks[i][1:-1].strip()
             body = chunks[i + 1].strip() if i + 1 < len(chunks) else ""
             if body:
-                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span> — {body}</p>")
+                out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {body}</p>")
             elif lemma:
-                out.append(f"<p class='entry'><span class='lemma'>{lemma}</span></p>")
+                out.append(f"<p class='entry'>{fmt_lemma(lemma)}</p>")
             i += 2
-    return style_lang_labels(link_scripture_refs("".join(out)))
+    return link_scripture_refs("".join(out))
 
 
 def build_diodati():
@@ -1115,11 +1245,11 @@ def format_brown_html(raw_html):
             continue
         m_ref = re.match(r"^REFLECTIONS\s+UPON\s+CHAP\.?\s*[IVXLCDM0-9]+\.?[—–-]*\s*(.+)$", p, re.I | re.S)
         if m_ref:
-            out.append(f"<h4>Reflections</h4><p>{m_ref.group(1).strip()}</p>")
+            out.append(f"{fmt_heading('Reflections')}<p>{m_ref.group(1).strip()}</p>")
             continue
         m_ver = re.match(r"^(Ver\.?\s*\d+(?:\s*[-–—,]\s*\d+)*\.?)\s*(.+)$", p, re.S)
         if m_ver:
-            out.append(f"<p class='entry'><span class='lemma'>{m_ver.group(1).strip()}</span> {m_ver.group(2).strip()}</p>")
+            out.append(f"<p class='entry'>{fmt_lemma(m_ver.group(1).strip())} {m_ver.group(2).strip()}</p>")
             continue
         out.append(f"<p>{p}</p>")
     return link_scripture_refs("".join(out))
@@ -1230,9 +1360,9 @@ def render_ccel_inline(el, footnotes, in_note=False):
     if tag == "span":
         lang = el.attrib.get("lang", "").lower()
         if lang.startswith("he"):
-            return f"<span class='heb' dir='rtl'>{inner}</span>"
+            return f"<span class='heb' dir='rtl'><font color='%COLOR_PURPLE%'>{inner}</font></span>"
         if lang in ("el", "grc", "el-latn"):
-            return f"<span class='grk'>{inner}</span>"
+            return f"<span class='grk'><font color='%COLOR_PURPLE%'>{inner}</font></span>"
         return inner
     if tag == "br":
         return "<br>"
@@ -1264,7 +1394,7 @@ _CALVIN_LEAD_PREFIX_RE = re.compile(
 _CALVIN_LEMMA_RE = re.compile(
     r"^(?P<lemma>(?:<em>[^<]{2,350}</em>(?:[,;.]?\s*)?)+)"
     r"(?P<fns>(?:<sup class='fn'>\[[^\]]+\]</sup>\s*)*)"
-    r"(?P<sep>[—–-]+\s*|\.\s*|\s+)"
+    r"(?P<sep>[—–-]+\s*|\.\s*|\s*)"
     r"(?P<rest>.+)$",
     re.S,
 )
@@ -1279,9 +1409,9 @@ def format_calvin_para(body, is_first=False):
     if not plain or _CALVIN_CHAP_HEAD_RE.match(plain):
         return ""
     if _CALVIN_LECTURE_RE.match(plain):
-        return f"<h4>{plain.rstrip('.').title()}</h4>"
+        return fmt_heading(plain.rstrip(".").title())
     if len(plain) <= 160 and plain.isupper() and any(c.isalpha() for c in plain):
-        return f"<h4>{plain.rstrip('.').title()}</h4>"
+        return fmt_heading(plain.rstrip(".").title())
 
     # Strip redundant leading verse number / book-ref (e.g. '<b>1.</b> ', '<b>Exodus 20:3.</b> ')
     stripped = _CALVIN_LEAD_PREFIX_RE.sub("", body, count=1).strip() if is_first else body
@@ -1294,14 +1424,12 @@ def format_calvin_para(body, is_first=False):
         fns = m.group("fns").strip()
         sep = m.group("sep")
         rest = m.group("rest").strip()
-        # Treat as lemma if: opening paragraph with prefix/punctuation, OR sub-paragraph lemma ending in punctuation/dash
         ends_punct = bool(re.search(r"[.:?!]$", lemma)) or "—" in sep or "–" in sep or "-" in sep
         if rest and (is_first or had_prefix or ends_punct):
             clean_lemma = lemma.rstrip(".") if not lemma.lower().endswith("etc.") else lemma
-            # Preserve 'etc.' with its dot; strip trailing period on normal phrases
             if clean_lemma.endswith("etc"):
                 clean_lemma += "."
-            return f"<p class='entry'><span class='lemma'>{clean_lemma}</span>{fns} — {rest}</p>"
+            return f"<p class='entry'>{fmt_lemma(clean_lemma)}{fns} — {rest}</p>"
 
     return f"<p>{stripped}</p>"
 
@@ -1340,7 +1468,7 @@ def render_ccel_blocks(block_els):
     first_p = True
     for tag, body in paras:
         if tag == "h4":
-            out.append(f"<h4>{body}</h4>")
+            out.append(fmt_heading(body))
             continue
         formatted = format_calvin_para(body, is_first=first_p)
         if formatted:
