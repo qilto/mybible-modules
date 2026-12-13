@@ -1313,6 +1313,23 @@ def render_ccel_blocks(block_els):
     return link_scripture_refs("".join(out))
 
 
+def parse_harmony_title_refs(title):
+    """Parse Gospel Harmony div2 title like 'Matthew 3:13-17;Mark 1:9-11;Luke 3:21-23'."""
+    refs = []
+    cur_book = None
+    for part in re.split(r"[;]+", title or ""):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.match(r"^(Matthew|Mark|Luke)\s+(\d+):(\d+)(?:\s*[-–—,]\s*(\d+))?", part)
+        if m:
+            cur_book = {"Matthew": 470, "Mark": 480, "Luke": 490}[m.group(1)]
+            c, v1 = int(m.group(2)), int(m.group(3))
+            v2 = int(m.group(4)) if m.group(4) and int(m.group(4)) >= v1 else v1
+            refs.append((cur_book, c, v1, c, v2, f"{m.group(1)} {c}:{v1}" + (f"-{v2}" if v2 > v1 else "")))
+    return refs
+
+
 def build_calvin_ccel():
     calvin_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/calvin_ccel"
     os.makedirs(calvin_cache, exist_ok=True)
@@ -1333,68 +1350,163 @@ def build_calvin_ccel():
         vol_paths = dict(ex.map(fetch_vol, range(1, 46)))
 
     buckets = OrderedDict()  # (b, c1, v1, c2, v2) -> list of HTML chunks
+    harmony_pointers = []  # (target_tuple, primary_tuple, primary_label)
+
+    skip_div1_types = {"back", "translation", "index", "toc"}
+    skip_title_kw = (
+        "translator's preface", "translators' preface", "dedication", "title page",
+        "table of", "index", "dissertations", "appendix", "addenda", "scripture translations",
+        "translation of ", "prefatory", "notice", "prayer", "sermon",
+    )
 
     for n in range(1, 46):
         root = ET.parse(vol_paths[n]).getroot()
-        for parent in root.iter():
-            children = list(parent)
-            i = 0
-            while i < len(children):
-                ch = children[i]
-                # Find <p> (or direct <scripCom>) declaring commentary targets
-                if ch.tag == "scripCom":
-                    scs = [ch]
-                elif ch.tag == "p":
-                    scs = [s for s in ch.iter("scripCom") if s.attrib.get("type", "Commentary") == "Commentary"]
-                else:
-                    scs = []
-                if not scs:
-                    i += 1
-                    continue
+        body = root.find(".//ThML.body")
+        if body is None:
+            continue
 
-                targets = []
-                for s in scs:
-                    t = parse_ccel_parsed_attr(s.attrib.get("parsed", ""))
-                    if t and t not in targets:
-                        targets.append(t)
+        # Detect primary book of this volume (for Argument / Author's Preface at ch=0, v=0)
+        vol_books = []
+        for s in body.iter("scripCom"):
+            if s.attrib.get("type", "Commentary") == "Commentary":
+                t = parse_ccel_parsed_attr(s.attrib.get("parsed", ""))
+                if t and t[0] not in vol_books:
+                    vol_books.append(t[0])
+        primary_vol_book = vol_books[0] if len(vol_books) == 1 else None
 
-                # Collect associated commentary body: either next <div class="Commentary">
-                # or following sibling <p>/<blockquote>/<div ...> until next scripCom
-                block_els = []
-                j = i + 1
-                if j < len(children) and children[j].tag == "div" and children[j].attrib.get("class") == "Commentary":
-                    block_els.append(children[j])
-                    j += 1
-                else:
-                    while j < len(children):
-                        sib = children[j]
-                        if sib.tag == "scripCom" or (
-                            sib.tag in ("p", "div1", "div2", "div3", "div4")
-                            and any(s.attrib.get("type", "Commentary") == "Commentary" for s in sib.iter("scripCom"))
-                        ):
-                            break
-                        if sib.tag in ("div1", "div2", "div3", "div4"):
-                            break
-                        block_els.append(sib)
-                        j += 1
+        current_targets = []
+        pending_blocks = []
 
-                if targets and block_els:
-                    rendered = render_ccel_blocks(block_els)
-                    if rendered:
-                        for t in targets:
-                            # Skip empty/trivial chapter-0 stubs unless substantive prose
-                            if t[2] == 0 and len(re.sub(r"<[^>]+>", "", rendered)) < 60:
-                                continue
-                            buckets.setdefault(t, []).append(rendered)
-                i = j
+        def flush_pending():
+            nonlocal pending_blocks
+            if current_targets and pending_blocks:
+                rendered = render_ccel_blocks(pending_blocks)
+                if rendered:
+                    plain_len = len(re.sub(r"<[^>]+>", "", rendered))
+                    for t in current_targets:
+                        if t[2] == 0 and plain_len < 50:
+                            continue
+                        buckets.setdefault(t, []).append(rendered)
+            pending_blocks = []
+
+        def walk(el, depth=0):
+            nonlocal current_targets
+            tag = el.tag
+            if tag in ("table", "pb", "index"):
+                return
+            if tag == "div1":
+                flush_pending()
+                dtype = el.attrib.get("type", "").lower()
+                dtitle = el.attrib.get("title", "").strip()
+                dtitle_low = dtitle.lower()
+                has_sc = any(s.attrib.get("type", "Commentary") == "Commentary" for s in el.iter("scripCom"))
+                if not has_sc:
+                    # Capture Calvin's Book Argument / Author's Preface for single-book volumes
+                    if primary_vol_book and (
+                        "argument" in dtitle_low or "author's preface" in dtitle_low
+                    ) and not any(k in dtitle_low for k in skip_title_kw):
+                        current_targets = [(primary_vol_book, 0, 0, 0, 0)]
+                        for ch in el:
+                            if ch.tag != "table":
+                                pending_blocks.append(ch)
+                        flush_pending()
+                    current_targets = []
+                    return
+                if dtype in skip_div1_types:
+                    current_targets = []
+                    return
+                # Reset targets on new book/chapter div1 unless continuing a lecture across div1
+                current_targets = []
+                for ch in el:
+                    walk(ch, depth + 1)
+                flush_pending()
+                return
+
+            if tag in ("div2", "div3", "div4"):
+                # In Gospel Harmony (calcom31-33), record parallel passage pointers
+                if n in (31, 32, 33) and el.attrib.get("title"):
+                    hrefs = parse_harmony_title_refs(el.attrib.get("title"))
+                    if len(hrefs) >= 2:
+                        div_scs = [
+                            parse_ccel_parsed_attr(s.attrib.get("parsed", ""))
+                            for s in el.iter("scripCom")
+                            if s.attrib.get("type", "Commentary") == "Commentary"
+                        ]
+                        div_scs = [x for x in div_scs if x and x[2] > 0]
+                        if div_scs:
+                            covered_books = {x[0] for x in div_scs}
+                            primary = div_scs[0]
+                            primary_label = f"{NUM_TO_SHORT[primary[0]]} {primary[1]}:{primary[2]}"
+                            for hb, hc1, hv1, hc2, hv2, _ in hrefs:
+                                if hb not in covered_books:
+                                    harmony_pointers.append(((hb, hc1, hv1, hc2, hv2), primary, primary_label))
+                # Do NOT reset current_targets on lecture/scripture div2/div3 so lecture continuations
+                # (like Eze 9:4, Mic 6:7, Psalm 108) attach cleanly to the active scripCom!
+                for ch in el:
+                    walk(ch, depth + 1)
+                return
+
+            if tag == "scripCom":
+                if el.attrib.get("type", "Commentary") == "Commentary":
+                    t = parse_ccel_parsed_attr(el.attrib.get("parsed", ""))
+                    if t:
+                        flush_pending()
+                        current_targets = [t]
+                return
+
+            if tag == "p":
+                scs = [s for s in el.iter("scripCom") if s.attrib.get("type", "Commentary") == "Commentary"]
+                if scs:
+                    targets = []
+                    for s in scs:
+                        t = parse_ccel_parsed_attr(s.attrib.get("parsed", ""))
+                        if t and t not in targets:
+                            targets.append(t)
+                    if targets:
+                        flush_pending()
+                        current_targets = targets
+                    # Also keep any non-empty prose text inside the same <p>
+                    plain = "".join(el.itertext()).replace("\xa0", " ").strip()
+                    if plain:
+                        pending_blocks.append(el)
+                    return
+                if current_targets:
+                    pending_blocks.append(el)
+                return
+
+            if tag == "div" and el.attrib.get("class") == "Commentary":
+                if current_targets:
+                    pending_blocks.append(el)
+                    flush_pending()
+                return
+
+            if tag in ("div", "blockquote", "verse", "h1", "h2", "h3", "h4", "h5", "l", "li"):
+                if current_targets:
+                    pending_blocks.append(el)
+                return
+
+            for ch in el:
+                walk(ch, depth + 1)
+
+        for child in body:
+            walk(child, 0)
+        flush_pending()
+
+    # Add native MyBible C:@ cross-links for Gospel Harmony parallel passages not directly tagged
+    for target, primary, label in harmony_pointers:
+        if target not in buckets:
+            pb, pc, pv = primary[0], primary[1], primary[2]
+            buckets[target] = [
+                f"<p><em>Harmony of the Gospels parallel passage:</em> see Calvin’s exposition on "
+                f"<a href='C:@{pb} {pc}:{pv}'>{label}</a>.</p>"
+            ]
 
     rows = []
     for (b, c1, v1, c2, v2), chunks in buckets.items():
-        # Deduplicate identical chunks if Harmony repeated a ref
         dedup = list(dict.fromkeys(chunks))
-        body = "<hr>".join(dedup)
+        body_html = "<hr>".join(dedup)
         is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
-        rows.append((b, c1, v1, c2, v2, is_prec, body))
+        rows.append((b, c1, v1, c2, v2, is_prec, body_html))
 
     return write_module(
         abbr="CalvinCTS-c",
@@ -1402,11 +1514,12 @@ def build_calvin_ccel():
         detailed_info=(
             "<h2>Calvin's Commentaries — Complete (45 Volumes)</h2>"
             "<p><b>John Calvin</b> (1509–1564), Calvin Translation Society English edition "
-            "(1840s–1850s). Covers all 48 biblical books Calvin expounded (Pentateuch, Joshua, "
-            "Psalms, Isaiah–Malachi, Gospels–Jude).</p>"
-            "<p>Rebuilt directly from CCEL ThML XML to fix unclosed italics and broken markup "
-            "found in legacy modules, with styled lemma headers, Unicode Greek/Hebrew, separated "
-            "translator footnotes, and tappable Scripture cross-references. Public domain.</p>"
+            "(1840s–1850s). Complete coverage of all 48 biblical books and 912 chapters Calvin "
+            "expounded (Pentateuch, Joshua, all 150 Psalms, all 66 chapters of Isaiah, Jeremiah–Malachi, "
+            "Ezekiel 1–20, all 4 Gospels with Harmony cross-links, Acts–Jude).</p>"
+            "<p>Rebuilt directly from CCEL ThML XML to fix unclosed italics and missing lecture "
+            "continuations found in legacy modules, with styled lemma headers, Unicode Greek/Hebrew, "
+            "separated translator footnotes, and tappable Scripture cross-references. Public domain.</p>"
         ),
         origin=(
             f"{UPDATE_DATE} Public domain (Calvin Translation Society, 1840s–1850s). "
@@ -1493,6 +1606,22 @@ def verify_all(registry):
         if mod["file_name"] == "CalvinCTS-c.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
             assert books_cnt == 48, f"Expected 48 books in CalvinCTS-c, got {books_cnt}"
+            ps_chaps = con.execute(
+                "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries "
+                "WHERE book_number=230 AND chapter_number_from > 0"
+            ).fetchone()[0]
+            assert ps_chaps == 150, f"Expected 150 Psalms in CalvinCTS-c, got {ps_chaps}"
+            isa_chaps = con.execute(
+                "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries "
+                "WHERE book_number=290 AND chapter_number_from > 0"
+            ).fetchone()[0]
+            assert isa_chaps == 66, f"Expected 66 Isaiah chapters in CalvinCTS-c, got {isa_chaps}"
+            for b, c, v in [(330, 9, 4), (400, 6, 7), (230, 108, 0)]:
+                chk = con.execute(
+                    "SELECT COUNT(*) FROM commentaries WHERE book_number=? AND chapter_number_from=? AND verse_number_from=?",
+                    (b, c, v),
+                ).fetchone()[0]
+                assert chk > 0, f"Missing expected Calvin entry ({b} {c}:{v})"
         if mod["file_name"] == "Ryle-c.commentaries.zip":
             mat_chaps = con.execute(
                 "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries WHERE book_number=470"
