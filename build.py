@@ -2295,6 +2295,27 @@ def verify_bible_module(mod, zip_path):
     os.remove(tmp_f)
 
 
+def verify_dictionary_module(mod, zip_path):
+    """Verify MyBible Dictionary module against spec."""
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        assert len(names) == 1 and names[0].endswith(".dictionary.SQLite3"), names
+        tmp_d = os.path.join(CACHE_DIR, f"verify_{names[0]}")
+        open(tmp_d, "wb").write(zf.read(names[0]))
+    con = sqlite3.connect(tmp_d)
+    info = dict(con.execute("SELECT name, value FROM info").fetchall())
+    assert info["language"] == "en" and info["type"] == "explanatory"
+    idx = con.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='dictionary_topic'").fetchone()
+    assert idx is not None, f"Missing dictionary_topic index in {mod['file_name']}"
+    cnt = con.execute("SELECT COUNT(*) FROM dictionary").fetchone()[0]
+    assert cnt >= 400, f"Expected >=400 dictionary entries, got {cnt}"
+    for topic, defn in con.execute("SELECT topic, definition FROM dictionary"):
+        assert not check_balanced_html(defn), f"Unbalanced dictionary HTML for topic {topic}"
+    print(f"  Verified {mod['file_name']}: {cnt} dictionary topics, 0 unbalanced tags")
+    con.close()
+    os.remove(tmp_d)
+
+
 def verify_all(registry):
     assert registry["file_name"] == "reformed.registry.json"
     assert registry["url"].startswith("https://")
@@ -2302,6 +2323,9 @@ def verify_all(registry):
     for mod in registry["modules"]:
         zip_path = os.path.join(MOD_DIR, mod["file_name"])
         assert os.path.exists(zip_path), f"Missing {zip_path}"
+        if mod["file_name"].endswith(".dictionary.zip"):
+            verify_dictionary_module(mod, zip_path)
+            continue
         if not mod["file_name"].endswith(".commentaries.zip"):
             verify_bible_module(mod, zip_path)
             continue
@@ -2424,8 +2448,12 @@ def main():
     kjv_mod = build_kjv.build_kjv_max(
         MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, DEFAULT_HTML_STYLE, link_scripture_refs, style_lang_and_orig
     )
+    dict_mod = build_kjv.build_kjv_dictionary(
+        MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, DEFAULT_HTML_STYLE
+    )
     modules = [
         kjv_mod,
+        dict_mod,
         build_calvin_ccel(),
         henry_mod,
         build_poole(),

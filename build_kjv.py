@@ -617,6 +617,92 @@ ARCHAIC_GLOSSARY = {
     "yonder": "over there",
 }
 
+# Verse-specific rules for ambiguous KJV words whose archaic meaning applies only on specific verses:
+# (word_or_phrase_lower, meaning, set_of_(book_num, ch, v))
+ARCHAIC_VERSE_RULES = [
+    ("let", "hinder, restrain (opposite of modern 'allow')", {(20, 5, 4), (290, 43, 13), (520, 1, 13)}),
+    ("letteth", "hinders, restrains", {(600, 2, 7)}),
+    ("ear", "plow (ground)", {(20, 34, 21), (90, 8, 12), (290, 30, 24)}),
+    ("earing", "plowing", {(10, 45, 6), (20, 34, 21)}),
+    ("eared", "plowed", {(50, 21, 4)}),
+    ("tell", "count, number", {(10, 15, 5), (230, 22, 17), (230, 48, 12), (230, 147, 4)}),
+    ("told", "counted, numbered", {(110, 8, 5), (120, 12, 10), (120, 12, 11), (140, 5, 6)}),
+    ("tellest", "count, keep track of", {(230, 56, 8)}),
+    ("thought", "anxious worry ('take no thought' = do not be anxious)", {
+        (90, 9, 5), (470, 6, 25), (470, 6, 27), (470, 6, 28), (470, 6, 31), (470, 6, 34),
+        (470, 10, 19), (480, 13, 11), (490, 12, 11), (490, 12, 22), (490, 12, 25), (490, 12, 26),
+    }),
+    ("suffer", "allow, permit", {
+        (20, 12, 23), (470, 3, 15), (470, 8, 21), (470, 19, 14), (480, 5, 19), (480, 10, 14),
+        (490, 9, 59), (490, 18, 16), (530, 10, 13), (610, 2, 12),
+    }),
+    ("suffered", "allowed, permitted", {
+        (10, 20, 6), (10, 31, 7), (470, 19, 8), (480, 5, 37), (490, 8, 32), (490, 8, 51),
+        (510, 14, 16), (510, 16, 7),
+    }),
+    ("by and by", "immediately, at once (not 'eventually')", {(470, 13, 21), (480, 6, 25), (490, 17, 7), (490, 21, 9)}),
+    ("careful", "anxious, full of worry", {(300, 17, 8), (340, 3, 16), (490, 10, 41), (570, 4, 6)}),
+    ("carefulness", "anxious worry", {(530, 7, 32)}),
+    ("allow", "approve of", {(490, 11, 48), (520, 7, 15)}),
+    ("alloweth", "approves of", {(520, 14, 22)}),
+    ("allowed", "approved, found worthy", {(590, 2, 4)}),
+    ("study", "strive earnestly, make it your ambition", {(590, 4, 11), (620, 2, 15)}),
+    ("charity", "Christian love (Greek agape)", {
+        (530, 8, 1), (530, 13, 1), (530, 13, 2), (530, 13, 3), (530, 13, 4), (530, 13, 8),
+        (530, 13, 13), (530, 14, 1), (530, 16, 14), (580, 3, 14), (610, 1, 5), (670, 4, 8),
+    }),
+    ("sincere", "pure, unadulterated", {(670, 2, 2)}),
+    ("compass", "circuit, detour ('fetch a compass' = circle around)", {(60, 6, 3), (100, 5, 23), (120, 3, 9), (510, 28, 13)}),
+    ("discover", "uncover, lay bare", {(290, 3, 17), (400, 1, 6)}),
+    ("discovereth", "strips bare, uncovers", {(230, 29, 9)}),
+    ("discovered", "uncovered, laid bare", {(290, 22, 8), (420, 3, 13)}),
+    ("communicate", "share generously, give material support", {(550, 6, 6), (610, 6, 18), (650, 13, 16)}),
+    ("communicated", "shared generously, gave support", {(570, 4, 14), (570, 4, 15)}),
+    ("wealth", "well-being, welfare, good", {(150, 9, 12), (190, 10, 3), (530, 10, 24)}),
+    ("simple", "naive, inexperienced, gullible", {
+        (240, 1, 4), (240, 1, 22), (240, 1, 32), (240, 7, 7), (240, 14, 15),
+        (240, 14, 18), (240, 22, 3), (520, 16, 18), (520, 16, 19),
+    }),
+    ("doctors", "teachers of the Mosaic Law", {(490, 2, 46), (490, 5, 17)}),
+    ("doctor", "teacher of the Mosaic Law", {(510, 5, 34)}),
+    ("lawyer", "expert in the Mosaic Law", {(470, 22, 35), (490, 10, 25), (630, 3, 13)}),
+    ("lawyers", "experts in the Mosaic Law", {(490, 7, 30), (490, 11, 45), (490, 11, 46), (490, 11, 52), (490, 14, 3)}),
+    ("offend", "cause to stumble into sin", {
+        (470, 5, 29), (470, 5, 30), (470, 13, 41), (470, 18, 6), (470, 18, 8), (470, 18, 9), (530, 8, 13),
+    }),
+    ("offence", "stumbling block, trap into sin", {(470, 16, 23), (520, 14, 20)}),
+    ("tempt", "test, put to the proof", {(20, 17, 2), (50, 6, 16), (470, 4, 7), (530, 10, 9)}),
+    ("tempted", "tested, proved", {(10, 22, 1), (230, 95, 9)}),
+    ("want", "lack, be in need of", {(230, 23, 1), (230, 34, 9), (230, 34, 10), (240, 13, 25)}),
+    ("wanting", "lacking", {(660, 1, 4)}),
+    ("several", "separate, individual", {(120, 15, 5), (140, 11, 12), (470, 25, 15), (530, 12, 11), (730, 21, 21)}),
+    ("mean", "ordinary, humble, obscure", {(240, 22, 29), (290, 2, 9), (290, 5, 15), (510, 21, 39)}),
+    ("grudge", "grumble, complain", {(230, 59, 15), (660, 5, 9)}),
+    ("grudging", "grumbling, complaining", {(670, 4, 9)}),
+    ("imagine", "plot, devise", {(230, 2, 1), (230, 38, 12), (410, 1, 9), (510, 4, 25)}),
+    ("imagined", "plotted, devised", {(230, 21, 11)}),
+    ("rehearse", "recount, relate in detail", {(20, 17, 14), (70, 5, 11)}),
+    ("rehearsed", "recounted, related in detail", {(90, 17, 31), (510, 11, 4), (510, 14, 27)}),
+    ("curious", "skillfully crafted (OT); or magical/occult (Acts 19:19)", {(20, 28, 8), (20, 35, 32), (510, 19, 19)}),
+    ("curiously", "intricately, skillfully", {(230, 139, 15)}),
+    ("convenient", "fitting, proper, appropriate", {(240, 30, 8), (520, 1, 28), (560, 5, 4), (640, 1, 8)}),
+    ("mortify", "put to death", {(520, 8, 13), (580, 3, 5)}),
+    ("frankly", "freely, graciously", {(490, 7, 42)}),
+    ("honest", "honorable, noble, commendable", {(520, 12, 17), (540, 8, 21), (540, 13, 7), (570, 4, 8), (670, 2, 12)}),
+    ("nephews", "grandchildren, descendants", {(70, 12, 14), (610, 5, 4)}),
+    ("nephew", "grandson, descendant", {(220, 18, 19), (290, 14, 22)}),
+    ("ghost", "spirit, breath of life ('gave up the ghost' = breathed his last, died)", {
+        (10, 25, 8), (10, 35, 29), (10, 49, 33), (220, 14, 10), (470, 27, 50),
+        (480, 15, 37), (490, 23, 46), (500, 19, 30), (510, 5, 5), (510, 12, 23),
+    }),
+]
+
+# Fast lookup: (book_num, ch, v) -> dict[word_lower -> meaning]
+_VERSE_ARCHAIC_MAP = {}
+for _term, _meaning, _vset in ARCHAIC_VERSE_RULES:
+    for _vk in _vset:
+        _VERSE_ARCHAIC_MAP.setdefault(_vk, {})[_term] = _meaning
+
 _ARCHAIC_WORD_RE = re.compile(r"\b([A-Za-z]+)\b")
 
 
@@ -1089,6 +1175,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     def flush_verse():
         nonlocal cur_v, v_buf, v_margin_idx, v_archaic_seen, v_archaic_idx, last_verse_key
         if cur_book and cur_ch > 0 and cur_v > 0:
+            attach_phrase_rules()
             txt = "".join(v_buf)
             txt = re.sub(r"[ \t]+", " ", txt).strip()
             txt = re.sub(r"\s+([,.;:?!])", r"\1", txt)
@@ -1127,18 +1214,35 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
             if tag_for_w:
                 out_parts.append(tag_for_w)
             wl = w.lower()
-            if wl in ARCHAIC_GLOSSARY and wl not in v_archaic_seen:
+            v_specific = _VERSE_ARCHAIC_MAP.get((cur_book, cur_ch, cur_v), {})
+            meaning = v_specific.get(wl) or ARCHAIC_GLOSSARY.get(wl)
+            if meaning and wl not in v_archaic_seen:
                 v_archaic_seen.add(wl)
                 letter = chr(ord("a") + v_archaic_idx) if v_archaic_idx < 26 else f"a{v_archaic_idx}"
                 v_archaic_idx += 1
                 marker = f"[{letter}]"
-                footnotes.append((cur_book, cur_ch, cur_v, marker, format_archaic_note(w, ARCHAIC_GLOSSARY[wl])))
+                footnotes.append((cur_book, cur_ch, cur_v, marker, format_archaic_note(w, meaning)))
                 out_parts.append(f"<f>{marker}</f>")
             pos = m.end()
         rem = txt[pos:]
         if rem:
             out_parts.append(wrap_text(rem, in_jesus, in_italics))
         v_buf.append("".join(out_parts))
+
+    def attach_phrase_rules():
+        """Attach multi-word verse-specific archaic phrase notes (e.g. 'by and by')."""
+        nonlocal v_archaic_idx
+        v_specific = _VERSE_ARCHAIC_MAP.get((cur_book, cur_ch, cur_v), {})
+        for phrase, meaning in v_specific.items():
+            if " " in phrase and phrase not in v_archaic_seen:
+                plain = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", "".join(v_buf)).lower()
+                if phrase in plain:
+                    v_archaic_seen.add(phrase)
+                    letter = chr(ord("a") + v_archaic_idx) if v_archaic_idx < 26 else f"a{v_archaic_idx}"
+                    v_archaic_idx += 1
+                    marker = f"[{letter}]"
+                    footnotes.append((cur_book, cur_ch, cur_v, marker, format_archaic_note(phrase, meaning)))
+                    v_buf.append(f" <f>{marker}</f>")
 
     def wrap_text(seg, in_jesus, in_italics):
         if not seg:
@@ -1494,6 +1598,111 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
         "update_date": update_date,
         "update_info": (
             f"({update_date}) Pure Cambridge Edition KJV with Strong's, OT/NT morphology, red letter, "
-            "poetry stanzas, 66 book introductions, 3,600+ section subheadings, KJV marginal footnotes, and archaic word glosses"
+            "66 book introductions, 3,365 section subheadings, KJV marginal footnotes, and verse-specific archaic word glosses"
         ),
+    }
+
+
+def build_kjv_dictionary(mod_dir, cache_dir, base_raw, update_date, default_html_style):
+    """Build standalone MyBible Dictionary (KJVWords.dictionary.zip) with tappable B: example verses."""
+    abbr = "KJVWords"
+    db_name = f"{abbr}.dictionary.SQLite3"
+    zip_name = f"{abbr}.dictionary.zip"
+    db_path = os.path.join(cache_dir, db_name)
+    zip_path = os.path.join(mod_dir, zip_name)
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+    # Scan built KJV.SQLite3 to collect up to 6 real example verse references per word
+    kjv_db = os.path.join(cache_dir, "KJV.SQLite3")
+    short_map = {b: s for b, _, s, _, _ in KJV_BOOKS}
+    word_examples = {}
+    if os.path.exists(kjv_db):
+        kcon = sqlite3.connect(kjv_db)
+        for b, c, v, txt in kcon.execute("SELECT book_number, chapter, verse, text FROM verses"):
+            plain = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", txt)
+            for wm in _WORD_TOKEN_RE.finditer(plain):
+                wl = wm.group(0).lower()
+                if wl in ARCHAIC_GLOSSARY:
+                    ex_list = word_examples.setdefault(wl, [])
+                    if len(ex_list) < 6 and (b, c, v) not in ex_list:
+                        ex_list.append((b, c, v))
+        kcon.close()
+
+    # Merge unconditional glossary + verse-specific archaic entries
+    entries = {}
+    for w, meaning in ARCHAIC_GLOSSARY.items():
+        refs = word_examples.get(w, [])
+        ref_html = ""
+        if refs:
+            links = ", ".join(f"<a href='B:{b} {c}:{v}'>{short_map[b]} {c}:{v}</a>" for b, c, v in refs)
+            ref_html = f"<p><b><font color='%COLOR_GREY%'>Examples:</font></b> {links}</p>"
+        entries[w] = (
+            f"<p><span class='lemma'><b><font color='%COLOR_GREEN%'>{html.escape(w.title())}</font></b></span> — "
+            f"{html.escape(meaning)}</p>{ref_html}"
+        )
+
+    for term, meaning, vset in ARCHAIC_VERSE_RULES:
+        refs = sorted(vset)[:8]
+        links = ", ".join(f"<a href='B:{b} {c}:{v}'>{short_map[b]} {c}:{v}</a>" for b, c, v in refs)
+        extra = (
+            f"<p><span class='lemma'><b><font color='%COLOR_GREEN%'>{html.escape(term.title())}</font></b></span> "
+            f"<em>(archaic KJV sense)</em> — {html.escape(meaning)}</p>"
+            f"<p><b><font color='%COLOR_GREY%'>Key verses:</font></b> {links}</p>"
+        )
+        if term in entries:
+            entries[term] += extra
+        else:
+            entries[term] = extra
+
+    con = sqlite3.connect(db_path)
+    cur = con.cursor()
+    cur.execute("CREATE TABLE info (name TEXT, value TEXT)")
+    cur.execute(
+        "CREATE TABLE dictionary ("
+        "topic TEXT, definition TEXT NOT NULL, short_definition TEXT, "
+        "lexeme TEXT, transliteration TEXT, pronunciation TEXT)"
+    )
+
+    description = "KJV Archaic & Obsolete Word Glossary"
+    info_rows = [
+        ("language", "en"),
+        ("articles_language", "en"),
+        ("type", "explanatory"),
+        ("is_strong", "false"),
+        ("informative_references_to_verses", "true"),
+        ("description", description),
+        (
+            "detailed_info",
+            "<h2>KJV Archaic &amp; Obsolete Word Glossary</h2>"
+            "<p>Defines over 400 obsolete and shifted-meaning words in the Authorized (King James) Version "
+            "(such as <em>prevent, conversation, let, quick, suffer, froward, leasing, kine, take no thought</em>), "
+            "each linked to example Scripture verses. Double-tap any word in MyBible to look up its KJV sense.</p>",
+        ),
+        ("origin", f"{update_date} Curated KJV archaic-word glossary for MyBible (public domain / CC0)."),
+        ("history_of_changes", f"({update_date}) Initial release ({len(entries)} entries)."),
+        ("html_style", default_html_style),
+    ]
+    cur.executemany("INSERT INTO info VALUES (?, ?)", info_rows)
+    cur.executemany(
+        "INSERT INTO dictionary (topic, definition) VALUES (?, ?)",
+        [(k, v) for k, v in sorted(entries.items())],
+    )
+    cur.execute("CREATE UNIQUE INDEX dictionary_topic ON dictionary (topic ASC)")
+    con.commit()
+    cur.execute("VACUUM")
+    con.close()
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.write(db_path, arcname=db_name)
+
+    size_kb = os.path.getsize(zip_path) / 1024
+    print(f"Built {zip_name}: {len(entries)} entries, {size_kb:.1f} KB")
+    return {
+        "download_url": f"{base_raw}/modules/{zip_name}",
+        "file_name": zip_name,
+        "language_code": "en",
+        "description": description,
+        "update_date": update_date,
+        "update_info": f"({update_date}) Initial release ({len(entries)} KJV archaic & shifted-meaning word definitions with tappable verse links)",
     }

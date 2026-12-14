@@ -13,11 +13,12 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 4. Tap **+** and paste the URL above.
 5. Return to **Modules → Commentaries** — the modules below appear with an asterisk (`*`) ready to download.
 
-## Included Bible Module
+## Included Bible & Dictionary Modules
 
-| Module | Edition | Features | Size | License / Source |
+| Module | Type | Description | Size | License / Source |
 |---|---|---|---|---|
-| `KJV` | **King James Version — Pure Cambridge Edition (PCE)** | PCE 1900 text, Strong's (OT & NT), English-decoded Hebrew (`TH8xxx`) & Greek (Robinson) morphology, Words of Christ in Red, translator italics, 1873 CPB poetry stanzas (`<t>` + `<br/>`), 66 book introductions, 3,600+ section subheadings + Psalm titles & Psalm 119 Hebrew acrostics, paragraphs, 6,959 original KJV marginal notes (`[1]`), **4,670 archaic KJV word definitions (`[a]`)**, and 14 Epistle colophons (`[*]`) | 3.4 MB | Public domain ([CrossWire KJV2006](https://www.crosswire.org/~dmsmith/kjv2006/), 1873 CPB, Matthew Henry) |
+| `KJV` | Bible | **King James Version — Pure Cambridge Edition (PCE)** with per-word Strong's (OT & NT), English-decoded Hebrew (`TH8xxx`) & Greek (Robinson) morphology, Words of Christ in Red, translator italics, 66 book introductions, 3,365 section subheadings + Psalm titles & Psalm 119 Hebrew acrostics, paragraphs, 6,959 original KJV marginal notes (`[1]`), **4,800+ archaic & verse-specific shifted-meaning word definitions (`[a]`)**, and 14 Epistle colophons (`[*]`) | 4.2 MB | Public domain ([CrossWire KJV2006](https://www.crosswire.org/~dmsmith/kjv2006/), Matthew Henry) |
+| `KJVWords` | Dictionary | **KJV Archaic & Obsolete Word Glossary** — 400+ obsolete and shifted-meaning KJV words with tappable Scripture example links (double-tap any word in MyBible to look up) | 30 KB | Public domain / CC0 |
 
 ## Included Commentaries
 
