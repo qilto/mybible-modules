@@ -910,6 +910,34 @@ def apply_pce_word_spelling(txt, book_num, ch, v):
     return txt
 
 
+def attach_punct_before_strongs(txt):
+    """Place trailing punctuation before <S>/<m> tags per official MyBible spec ('earth.<S>776</S>').
+
+    Prevents MyBible from line-breaking before an orphaned period, comma, colon, or semicolon.
+    """
+    # 1. Red-letter punctuation sitting in its own <J>.</J> after <S>/<m>
+    txt = re.sub(
+        r"(</J>)((?:<[Sm]>[^<]+</[Sm]>)+)<J>([.,;:?!)\"”’]+)</J>",
+        r"\3\1\2",
+        txt,
+    )
+    # 2. Plain punctuation sitting directly after <S>/<m> (and optional inline <f>)
+    txt = re.sub(
+        r"(</(?:i|J)>)?((?:<[Smf]>[^<]+</[Smf]>)+)([.,;:?!)\"”’]+)",
+        lambda m: f"{m.group(3)}{m.group(1) or ''}{m.group(2)}",
+        txt,
+    )
+    # 3. Red-letter punctuation after <S>/<m>/<f>
+    txt = re.sub(
+        r"(</J>)((?:<[Smf]>[^<]+</[Smf]>)+)<J>([.,;:?!)\"”’]+)</J>",
+        r"\3\1\2",
+        txt,
+    )
+    # 4. Merge adjacent red-letter punctuation after italics: </J><J>.</J> -> .</J>
+    txt = re.sub(r"</J><J>([.,;:?!)\"”’]+)</J>", r"\1</J>", txt)
+    return txt
+
+
 def apply_pce_verse_patch(book_num, ch, v, verse_html):
     """Apply verse-level PCE phrase adjustments without touching Strong's/morphology tags."""
     if (book_num, ch, v) == (20, 23, 23):
@@ -1180,6 +1208,7 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
             txt = re.sub(r"[ \t]+", " ", txt).strip()
             txt = re.sub(r"\s+([,.;:?!])", r"\1", txt)
             txt = apply_pce_verse_patch(cur_book, cur_ch, cur_v, txt)
+            txt = attach_punct_before_strongs(txt)
             verses.append((cur_book, cur_ch, cur_v, txt))
             last_verse_key = (cur_book, cur_ch, cur_v)
         cur_v = 0

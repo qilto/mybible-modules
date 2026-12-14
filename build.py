@@ -2278,6 +2278,13 @@ def verify_bible_module(mod, zip_path):
     ps119_title = con.execute("SELECT title FROM stories WHERE book_number=230 AND chapter=119 AND verse=1 ORDER BY order_if_several").fetchall()
     assert any("ALEPH" in r[0] for r in ps119_title), f"Missing Ps 119:1 acrostic title: {ps119_title}"
 
+    # Verify no punctuation is stranded after </S> or </m> (prevents orphan periods starting lines)
+    bad_punct = con.execute(
+        "SELECT COUNT(*) FROM verses WHERE text LIKE '%</S>.%' OR text LIKE '%</m>.%' "
+        "OR text LIKE '%</S>,%' OR text LIKE '%</m>,%' OR text LIKE '%<J>.</J>%'"
+    ).fetchone()[0]
+    assert bad_punct == 0, f"Found {bad_punct} verses with punctuation after </S> or </m>"
+
     scnt = con.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
     icnt = con.execute("SELECT COUNT(*) FROM introductions").fetchone()[0]
     mcnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
