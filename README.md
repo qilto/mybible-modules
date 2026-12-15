@@ -26,17 +26,17 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 
 | Module | Work | Coverage | Entries | License / Source |
 |---|---|---|---|---|
-| `Calvin` | **John Calvin** — *Complete Commentaries* (45 vols, Calvin Translation Society) | 48 books (all 912 ch Calvin wrote) | 13,765 | Public domain ([CCEL ThML XML](https://www.ccel.org/ccel/calvin/commentaries.html)) |
+| `Calvin` | **John Calvin** — *Complete Commentaries* (45 vols, Calvin Translation Society) | 48 books (all 912 ch Calvin wrote) | 13,755 | Public domain ([CCEL ThML XML](https://www.ccel.org/ccel/calvin/commentaries.html)) |
 | `Henry` | **Matthew Henry** — *Complete Commentary on the Whole Bible* (6 vols, 1708–1710) | 66 books (all 1,189 ch) | 4,327 | Public domain ([CCEL ThML XML](https://www.ccel.org/ccel/henry/mhc.i.html)) |
-| `Poole` | **Matthew Poole** — *Annotations upon the Holy Bible* (1683–1685) | 66 books (all 1,189 ch) | 26,014 | Public domain |
+| `Poole` | **Matthew Poole** — *Annotations upon the Holy Bible* (1683–1685) | 66 books (all 1,189 ch) | 25,987 | Public domain |
 | `Gill` | **John Gill** — *Exposition of the Entire Bible* (1746–1763) | 66 books (all 1,189 ch) | 32,139 | Public domain |
-| `Trapp` | **John Trapp** — *Complete Commentary on the Old and New Testaments* (1647–1662) | 65 books (1,187 ch) | 27,584 | Public domain |
+| `Trapp` | **John Trapp** — *Complete Commentary on the Old and New Testaments* (1647–1662) | 65 books (1,187 ch) | 27,339 | Public domain |
 | `Hall` | **Bishop Joseph Hall** — *Explication of Hard Texts of Scripture* (1633) | 64 books | 7,065 | Public domain |
 | `Hodge-c` | **Charles Hodge** — *Commentaries on Romans, 1 Corinthians & Ephesians* (1856–1864) | 3 books (Rom, 1 Cor, Eph) | 842 | Public domain |
 | `Ryle-c` | **J.C. Ryle** — *Expository Thoughts on the Gospels* (1856–1873) | 4 books (All 89 chapters: Matt–John) | 415 | Public domain ([Logia](https://github.com/jdegreef/logia)/CCEL + PD editions) |
 | `EngAnn1657-c` | **1657 English (Westminster) Annotations (3rd Ed.)** — *Annotations upon All the Books of the Old and New Testament* | 66 books (all 1,189 ch) | 27,252 | Public domain ([Berith Press](https://www.berithpress.com/annotations)) |
-| `Dutch-c` | **1657 Dutch Annotations (Synod of Dort)** — Theodore Haak English translation of the 1637 *Kanttekeningen* | 66 books | 32,429 | Underlying 1657 text public domain; USFM transcription © 2009–2021 Teus Benschop ([GFDL 1.2+](https://github.com/teusbenschop/The-Dutch-Annotations-upon-the-Whole-Bible-1657)) |
-| `Diodati-c` | **Giovanni Diodati** — *Pious and Learned Annotations upon the Holy Bible* (1643) | 66 books | 15,646 | Public domain |
+| `Dutch-c` | **1657 Dutch Annotations (Synod of Dort)** — Theodore Haak English translation of the 1637 *Kanttekeningen* | 66 books | 26,360 | Underlying 1657 text public domain; USFM transcription © 2009–2021 Teus Benschop ([GFDL 1.2+](https://github.com/teusbenschop/The-Dutch-Annotations-upon-the-Whole-Bible-1657)) |
+| `Diodati-c` | **Giovanni Diodati** — *Pious and Learned Annotations upon the Holy Bible* (1643) | 66 books | 15,645 | Public domain |
 | `BrownSIB-c` | **John Brown of Haddington** — *The Self-Interpreting Bible* (1778) | 66 books | 4,740 | Public domain |
 | `Dickson-c` | **David Dickson** — *Complete Commentaries* (Psalms, Matthew & All 21 NT Epistles, 1651–1659) | 23 books (150 Ps, Matt, Rom–Jude) | 6,533 | Public domain / CC0 ([EEBO-TCP](https://github.com/textcreationpartnership)) |
 | `Ness-c` | **Christopher Ness** — *A Compleat History and Mystery of the Old and New Testament* (4 vols, 1696) | 29 books (Gen–Rev, 271 ch) | 271 | Public domain / CC0 ([EEBO-TCP A52807](https://github.com/textcreationpartnership/A52807)) |

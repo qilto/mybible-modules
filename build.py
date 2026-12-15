@@ -1053,7 +1053,7 @@ def format_dutch_verse(raw_text):
                 last_phrase = t
 
     if not notes:
-        return link_scripture_refs(f"<div class='verse-text'>{html.escape(cleaned)}</div>")
+        return ""
 
     parts = []
     verse_line = " ".join(verse_words)
@@ -1104,7 +1104,9 @@ def build_dutch_1657():
             if cur_verse is not None and cur_verse_parts:
                 joined = " ".join(p for p in cur_verse_parts if p).strip()
                 if joined:
-                    rows.append((book_num, cur_chap, cur_verse, cur_chap, cur_verse, 0, format_dutch_verse(joined)))
+                    formatted = format_dutch_verse(joined)
+                    if formatted:
+                        rows.append((book_num, cur_chap, cur_verse, cur_chap, cur_verse, 0, formatted))
             cur_verse = None
             cur_verse_parts = []
 
@@ -1211,6 +1213,9 @@ def format_diodati_html(raw_html):
     for p in paras:
         p = normalize_small_caps_start(p.strip())
         if not p:
+            continue
+        plain = re.sub(r"<[^>]+>", "", p).strip()
+        if re.fullmatch(r":?CHAP\.?\s*[IVXLCDM0-9]+\.?", plain, re.I):
             continue
         # Split on '[Lemma]' markers (ignoring '[…]')
         chunks = re.split(r"(\[(?!…\])[^\]]{1,90}\])", p)
@@ -1586,7 +1591,9 @@ def build_calvin_ccel():
                 if rendered:
                     plain_len = len(re.sub(r"<[^>]+>", "", rendered))
                     for t in current_targets:
-                        if t[2] == 0 and plain_len < 50:
+                        body_no_head = re.sub(r"<h4>.*?</h4>", "", rendered, flags=re.S)
+                        body_plain_len = len(re.sub(r"<[^>]+>", "", body_no_head).strip())
+                        if body_plain_len == 0 or (t[2] == 0 and body_plain_len < 50):
                             continue
                         buckets.setdefault(t, []).append(rendered)
             pending_blocks = []
@@ -1865,9 +1872,12 @@ def build_henry_ccel():
         pending_blocks = []
 
         def fix_target(sc_el, t):
+            sc_id = sc_el.attrib.get("id", "")
+            # Fix CCEL mhc1.xml mislabeled Gen 19:15-23 commentary block tagged as Gen 19:24-25
+            if t == (10, 19, 24, 19, 25) and sc_id == "Gen.xx-p14.2":
+                return (10, 19, 15, 19, 23)
             # Fix CCEL mhc2.xml off-by-one typos on 2 Chronicles ch 28 (iiCh.xxix) & ch 29 (iiCh.xxx)
             if t and t[0] == 140:
-                sc_id = sc_el.attrib.get("id", "")
                 if t[1] == 27 and sc_id.startswith("iiCh.xxix-"):
                     return (140, 28, t[2], 28, t[4])
                 if t[1] == 28 and sc_id.startswith("iiCh.xxx-"):
@@ -2004,6 +2014,17 @@ def format_poole_html(raw_html):
             continue
         if re.fullmatch(r"[1-3]?\s*[A-Za-z ]+(?:CHAPTER\s+)?\d+", plain, re.I) and len(plain) < 35:
             continue
+        # Drop dead empty cross-ref stubs left by upstream link stripping (e.g. 'See .', 'See Poole "".', 'Compare .')
+        if re.fullmatch(
+            r'(?:(?:Of\s+which(?:\s+custom)?,?\s*)?(?:See|Compare|Note|Cf\.?)\s*(?:Poole\s*""|""|\s)*[.,:;]*)',
+            plain,
+            re.I,
+        ):
+            continue
+        # Clean broken trailing 'See Poole "".' fragments from otherwise valid entries
+        p = re.sub(r'\s*\bSee\s+Poole\s*""\.?', "", p, flags=re.I).strip()
+        if not re.sub(r"<[^>]+>", "", p).strip():
+            continue
         # Highlight opening lemma before ';', ', i.e.', ', to wit,', or '—'
         m_lem = re.match(r"^([^<;,.]{2,75}?)(?:;\s+|,\s*(?=i\.e\.|to wit|that is|or,)|[—–-]{1,2}\s+)(.+)$", p, re.S)
         if m_lem:
@@ -2110,7 +2131,7 @@ def format_trapp_html(raw_html):
     cleaned = clean_html(raw_html)
     cleaned = re.sub(r"’\s+s\b", "’s", cleaned)
     cleaned = re.sub(r"'\s+s\b", "'s", cleaned)
-    cleaned = cleaned.replace(" \\ ", " ")
+    cleaned = re.sub(r"\s*\\\s*", " ", cleaned)
     if not cleaned:
         return ""
     paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
@@ -2145,7 +2166,8 @@ def format_trapp_html(raw_html):
             if m_first:
                 lemma = m_first.group(1).strip().rstrip(".,;:")
                 body = m_first.group(2).strip()
-                out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {body}</p>")
+                if body:
+                    out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {body}</p>")
             else:
                 out.append(f"<p>{first}</p>")
         i = 1
@@ -2154,9 +2176,10 @@ def format_trapp_html(raw_html):
             body = chunks[i + 1].strip() if i + 1 < len(chunks) else ""
             if body:
                 out.append(f"<p class='entry'>{fmt_lemma(lemma)} — {body}</p>")
-            elif lemma:
-                out.append(f"<p class='entry'>{fmt_lemma(lemma)}</p>")
             i += 2
+    # Skip entries that ended up with only a verse-text quote and no commentary
+    if out and all(x.startswith("<div class='verse-text'>") for x in out):
+        return ""
     return link_scripture_refs("".join(out))
 
 
@@ -3055,9 +3078,14 @@ def verify_all(registry):
         assert bad_md == 0, f"Markdown image left in {mod['file_name']}"
         bad_amp = con.execute("SELECT COUNT(*) FROM commentaries WHERE text LIKE '%&amp;amp;%'").fetchone()[0]
         assert bad_amp == 0, f"Double-escaped amp in {mod['file_name']}"
-        # Verify B: links and strict HTML tag balance (including content_fragments if present)
+        # Verify B: links, real commentary body (no verse-text-only / heading-only rows), and strict HTML balance
         link_count = 0
         unbalanced = []
+        empty_body = []
+        strip_non_body_re = re.compile(
+            r"<div class='verse-text'>.*?</div>|<h4>.*?</h4>|<p><b><font color='%COLOR_RED%'>[^<]*</font></b></p>",
+            re.S,
+        )
         has_frags = con.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='content_fragments'"
         ).fetchone()
@@ -3068,6 +3096,9 @@ def verify_all(registry):
                 errs = check_balanced_html(fhtml)
                 if errs:
                     unbalanced.append(("frag", fid, 0, errs[:2]))
+                if "Harmony parallel" not in fhtml:
+                    if not re.sub(r"<[^>]+>", "", strip_non_body_re.sub("", fhtml)).strip():
+                        empty_body.append(("frag", fid))
                 if "href='B:" in fhtml:
                     for m in link_re.finditer(fhtml):
                         lb, lc, lv1 = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -3084,12 +3115,16 @@ def verify_all(registry):
             errs = check_balanced_html(txt)
             if errs:
                 unbalanced.append((b, c, v, errs[:2]))
+            if "Harmony parallel" not in txt:
+                if not re.sub(r"<[^>]+>", "", strip_non_body_re.sub("", txt)).strip():
+                    empty_body.append((b, c, v))
             if "href='B:" in txt:
                 for m in link_re.finditer(txt):
                     lb, lc, lv1 = int(m.group(1)), int(m.group(2)), int(m.group(3))
                     assert lb in MAX_CHAPS and 1 <= lc <= MAX_CHAPS[lb] and 1 <= lv1 <= 176
                     link_count += 1
         assert not unbalanced, f"Unbalanced HTML in {mod['file_name']}: {unbalanced[:5]}"
+        assert not empty_body, f"Rows with no actual commentary in {mod['file_name']} ({len(empty_body)}): {empty_body[:5]}"
         assert link_count >= 50, f"Too few Scripture links ({link_count}) in {mod['file_name']}"
         print(f"  Verified {mod['file_name']}: {cnt} rows ({len(frag_map)} frags), {link_count} B: links, 0 unbalanced tags")
         if mod["file_name"] == "Henry.commentaries.zip":
