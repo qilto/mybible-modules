@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Build StrongPlus — Enhanced Strong's Hebrew & Greek Lexicon for MyBible.
+"""Build StrongPlus (symmetric OT+NT Strong's Lexicon) and BDB (standalone Unabridged BDB).
 
-Combines Tyndale House STEPBible Extended Strong's (TBESH / TBESG, CC BY 4.0 —
-BDB outlines + 1,392 Hebrew homograph splits + Abbott-Smith/LSJ Greek with LXX
-Hebrew equivalents), Strong's original pronunciation & etymology, Abbott-Smith
-NT synonyms, and exact KJV rendering frequencies computed from modules/KJV.zip.
+StrongPlus combines:
+- Tyndale House STEPBible TBESH (BDB outlines + 1,392 Hebrew homograph splits)
+  enriched with OpenScriptures concise BDB sense trees for brief entries
+- Tyndale House STEPBible TBESG (full Abbott-Smith / LSJ Greek + LXX Hebrew links)
+- Bidirectional OT <-> NT Septuagint (LXX) tappable S: bridges
+- Exact KJV rendering counts & first-occurrence links from modules/KJV.zip
+- Native Cognates, OT+NT Synonyms, Morphology decoding, and Grammar Guide topics
+
+BDB provides the complete CC0 BibleAquifer Unabridged Brown-Driver-Briggs (1906)
+with human-reviewed Arabic, Syriac, Ethiopic, Samaritan & Persian Unicode glyphs.
 """
 
 from collections import Counter, OrderedDict
@@ -28,12 +34,14 @@ TBESG_URL = (
     "TBESG%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Greek%20-%20STEPBible.org%20CC%20BY.txt"
 )
 HEBREW_STRONG_URL = "https://raw.githubusercontent.com/openscriptures/HebrewLexicon/master/HebrewStrong.xml"
+OPENSCRIPTURES_BDB_URL = "https://raw.githubusercontent.com/openscriptures/HebrewLexicon/master/BrownDriverBriggs.xml"
+OPENSCRIPTURES_LEXINDEX_URL = "https://raw.githubusercontent.com/openscriptures/HebrewLexicon/master/LexicalIndex.xml"
 GREEK_STRONG_URL = "https://raw.githubusercontent.com/morphgnt/strongs-dictionary-xml/master/strongsgreek.xml"
 ABBOTT_SMITH_URL = "https://raw.githubusercontent.com/translatable-exegetical-tools/Abbott-Smith/master/abbott-smith.tei.xml"
 AQUIFER_BDB_BASE = "https://raw.githubusercontent.com/BibleAquifer/BDBHebrewLexicon/main/eng/json"
 AQUIFER_BDB_FILES = [f"{i:03d}.content.json" for i in range(23)]
 
-# Standard 1..66 canonical book index -> (MyBible book_number, max_chapters) for BDB <ref b="...">
+# Standard 1..66 canonical book index -> (MyBible book_number, max_chapters)
 CANON66_TO_MYBIBLE = {
     1: (10, 50), 2: (20, 40), 3: (30, 27), 4: (40, 36), 5: (50, 34), 6: (60, 24),
     7: (70, 21), 8: (80, 4), 9: (90, 31), 10: (100, 24), 11: (110, 22), 12: (120, 25),
@@ -86,13 +94,68 @@ NUM_TO_SHORT = {
     720: "Jud", 730: "Rev",
 }
 
-# High-fanout Greek prefixes/prepositions/particles excluded as union-find bridges so cognate groups stay focused
 _SKIP_GREEK_BRIDGES = {
     "G1", "G303", "G473", "G575", "G906", "G1223", "G1492", "G1510", "G1519", "G1537",
     "G1722", "G1909", "G2046", "G2192", "G2476", "G2532", "G2596", "G3004", "G3326",
     "G3588", "G3756", "G3844", "G4012", "G4160", "G4253", "G4314", "G4862", "G5228",
     "G5259", "G5342",
 }
+
+# Classic OT Hebrew theological synonym families (grounded in Girdlestone's Synonyms of the OT)
+_OT_SYNONYM_GROUPS = [
+    ("H2617", "H7356", "H2580"),                       # mercy/chesed, compassion/racham, grace/chen
+    ("H1254", "H3335", "H6213"),                       # create/bara, form/yatsar, make/asah
+    ("H2403", "H5771", "H6588", "H4604"),              # sin/chata, iniquity/avon, transgression/pesha, trespass/maal
+    ("H6664", "H6666", "H4941", "H3476"),              # righteousness/tsedeq, tsedaqah, justice/mishpat, uprightness
+    ("H8451", "H2706", "H4687", "H5715", "H6490"),     # Ps 119 law terms: torah, statute, command, testimony, precept
+    ("H157", "H2836", "H7521", "H2654"),               # love/ahav, cling/chashaq, delight/ratsah, pleasure/chaphets
+    ("H7307", "H5397", "H5315", "H3820"),              # spirit/ruach, breath/neshamah, soul/nephesh, heart/lev
+    ("H3045", "H5234", "H995"),                        # know/yada, recognize/nakar, discern/bin
+    ("H8104", "H5341", "H5186"),                       # keep/shamar, guard/natsar
+    ("H1350", "H6299"),                                # kinsman-redeem/gaal, ransom/padah
+    ("H3722", "H5375", "H5545"),                       # atone/kaphar, bear-away/nasa, pardon/salach
+    ("H6918", "H2889", "H8549"),                       # holy/qadosh, clean/tahor, blameless/tamim
+    ("H530", "H571"),                                  # faithfulness/emunah, truth/emeth
+    ("H2451", "H998", "H1847", "H8394"),               # wisdom/chokmah, understanding/binah, knowledge/daath, insight
+    ("H3519", "H1926", "H1935", "H8597"),              # glory/kavod, splendor/hadar, majesty/hod, beauty/tiphereth
+    ("H1285", "H7621", "H423"),                        # covenant/berith, oath/shevuah, sworn-oath/alah
+    ("H8605", "H8467", "H8426", "H6279"),              # prayer/tephillah, supplication/techinnah, thanksgiving/todah, entreat
+    ("H1984", "H3034", "H2167", "H1288"),              # praise/halal, give-thanks/yadah, sing-psalm/zamar, bless/barak
+    ("H7725", "H5162"),                                # return-repent/shuv, relent-grieve/nacham
+    ("H3467", "H5337", "H4422", "H6403"),              # save/yasha, deliver/natsal, escape/malat, rescue/palat
+    ("H3372", "H6342", "H1481", "H2729"),              # fear-revere/yare, dread/pachad, tremble
+    ("H982", "H2620", "H6960", "H3176"),               # trust/batach, take-refuge/chasah, wait/qavah, hope/yachal
+    ("H6035", "H6041", "H1800", "H34"),                # humble/anav, afflicted/ani, weak/dal, needy/evyon
+    ("H7563", "H5766", "H7451", "H205"),               # wicked/rasha, unjust/avel, evil/ra, vanity-wickedness/aven
+    ("H5030", "H7203", "H2374"),                       # prophet/nabi, seer/roeh, visionary/chozeh
+    ("H5930", "H4503", "H8002", "H817", "H2077"),      # burnt-offering/olah, grain/minchah, peace/shelem, guilt/asham, sacrifice
+    ("H120", "H376", "H582", "H1397"),                 # mankind/adam, man/ish, mortal/enosh, strong-man/gever
+    ("H410", "H430", "H5945", "H7706", "H136"),        # divine names: El, Elohim, Elyon, Shaddai, Adonai
+    ("H5712", "H6951"),                                # congregation/edah, assembly/qahal
+    ("H7965", "H7962", "H4496"),                       # peace-wholeness/shalom, quietness/shalvah, rest/menuchah
+]
+
+# Concise exegetical grammar guides for MyBible's native morphology_topics table (⁂ prefix per spec)
+_GRAMMAR_TOPICS = OrderedDict([
+    ("⁂Qal", ("Hebrew Qal Stem", "Simple active stem — expresses the basic, uncolored action or state of the Hebrew root (e.g. <em>created</em>, <em>walked</em>).")),
+    ("⁂Niphal", ("Hebrew Niphal Stem", "Simple passive or reflexive stem — the subject receives or acts upon itself (e.g. <em>was created</em>, <em>humbled himself</em>).")),
+    ("⁂Piel", ("Hebrew Piel Stem", "Intensive or factitive active stem — heightens action, makes a state true, or declares a status (e.g. <em>shatter</em>, <em>declare righteous</em>, <em>sanctify</em>).")),
+    ("⁂Pual", ("Hebrew Pual Stem", "Passive counterpart of Piel — expresses an intensive or factitive action received by the subject (e.g. <em>was blessed</em>, <em>was atoned</em>).")),
+    ("⁂Hiphil", ("Hebrew Hiphil Stem", "Causative active stem — the subject causes another to perform the root action or enter a state (e.g. <em>cause to live</em>, <em>justify/acquit</em>).")),
+    ("⁂Hophal", ("Hebrew Hophal Stem", "Passive counterpart of Hiphil — the subject is caused to undergo the root action.")),
+    ("⁂Hithpael", ("Hebrew Hithpael Stem", "Reflexive, reciprocal, or iterative stem — the subject acts on itself or repeatedly (e.g. <em>walked continually with God</em>, <em>sanctified himself</em>).")),
+    ("⁂AramaicStem", ("Aramaic Verb Stem (Peal/Aphel/etc.)", "Biblical Aramaic stem (Daniel & Ezra): <b>Peal</b> ≈ Hebrew Qal, <b>Pael</b> ≈ Piel, <b>Aphel/Haphel</b> ≈ Hiphil, <b>Hithpeel/Hithpaal</b> ≈ passive/reflexive.")),
+    ("⁂KetivQere", ("Ketiv / Qere Marginal Note", "Traditional Masoretic textual note distinguishing what is written in the consonantal text (<em>Ketiv</em>) from what is read aloud in synagogue (<em>Qere</em>).")),
+    ("⁂Aorist", ("Greek Aorist Tense", "Summary / undefined aspect — views an action as a complete whole without stressing duration or ongoing process (usually past time in the indicative; simple action in other moods).")),
+    ("⁂Present", ("Greek Present Tense", "Continuous / progressive or habitual aspect — portrays action as ongoing, repeated, or characteristic (in commands, often <em>keep on doing</em>).")),
+    ("⁂Imperfect", ("Greek Imperfect Tense", "Past-time continuous or repeated action — describes what was happening or habitually took place in the past (e.g. <em>was saying</em>, <em>used to go</em>).")),
+    ("⁂Perfect", ("Greek Perfect Tense", "Completed action with abiding present results — emphasizes the enduring state produced by a past act (e.g. <em>it stands written</em>, <em>having been saved</em>).")),
+    ("⁂Future", ("Greek Future Tense", "Prospective action expected to occur in the future, or used for solemn declarations and Old Testament covenant promises/commands.")),
+    ("⁂Participle", ("Greek Participle", "Verbal adjective functioning either adjectivally (<em>the believing one</em>) or adverbially (expressing time, means, cause, or attendant circumstance).")),
+    ("⁂Subjunctive", ("Greek Subjunctive Mood", "Mood of contingency, purpose, or exhortation — used in <em>in order that</em> (ἵνα) clauses, conditions, prohibitions, and hortatory appeals (<em>let us…</em>).")),
+    ("⁂Imperative", ("Greek Imperative Mood", "Mood of command, entreaty, or prayer — Present imperative often urges ongoing habit; Aorist imperative urges decisive or summary action.")),
+    ("⁂Infinitive", ("Greek Infinitive", "Verbal noun expressing purpose, result, indirect speech, or complementary action (<em>to do</em>, <em>in order to</em>).")),
+])
 
 _STEP_MORPH_MAP = {
     "H:N-M": "Masc. Noun", "H:N-F": "Fem. Noun", "H:N": "Noun", "H:V": "Verb",
@@ -115,13 +178,13 @@ LEXICON_HTML_STYLE = (
     "p{margin:0.42em 0;padding:0;}"
     "p.head{margin:0.15em 0 0.55em 0;font-size:1.06em;}"
     "p.kjv{margin:0.45em 0 0.65em 0;padding:0.4em 0.65em;border-left:3px solid %COLOR_GREEN%;}"
+    "p.lxx{margin:0.35em 0 0.55em 0;padding:0.32em 0.65em;border-left:3px solid %COLOR_BLUE%;font-size:0.94em;}"
     "p.etym{margin:0.4em 0 0.6em 0;color:%COLOR_GREY%;font-size:0.94em;}"
     "p.sense-head{margin:0.75em 0 0.25em 0;}"
     "p.def{margin:0.3em 0;}"
     "p.sub1{margin:0.22em 0 0.22em 0.9em;}"
     "p.sub2{margin:0.18em 0 0.18em 1.8em;}"
     "p.bdb{margin:0.35em 0;font-size:0.96em;}"
-    "p.bdb-pt{margin:0.25em 0 0.25em 0.85em;font-size:0.95em;}"
     "h4{margin:0.8em 0 0.35em 0;font-size:1.02em;color:%COLOR_RED%;"
     "border-bottom:1px solid %COLOR_RED%;padding-bottom:0.12em;}"
     ".orig{font-size:1.22em;font-weight:bold;color:%COLOR_PURPLE%;}"
@@ -136,6 +199,18 @@ _TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
 _STRONGS_INLINE_RE = re.compile(r"\b([HG])0*([1-9]\d{0,3})([A-Za-z])?\b")
 _STEP_REF_RE = re.compile(r"<ref='([^']+)'>(.*?)</ref>", re.S)
 _GREEK_HEB_RE = re.compile(r"([\u0370-\u03FF\u1F00-\u1FFF]+|[\u0590-\u05FF]+)")
+_LXX_BLOCK_RE = re.compile(r"(\[in LXX[^\]]*\])")
+
+_KJV_STOP_EDGE = {
+    "a", "am", "an", "and", "are", "as", "at", "be", "because", "been", "being", "but", "by",
+    "did", "do", "dost", "doth", "for", "from", "had", "has", "hast", "hath", "have",
+    "he", "her", "him", "his", "i", "if", "in", "into", "is", "it", "its", "may", "me",
+    "might", "mine", "my", "no", "nor", "not", "of", "on", "or", "our", "shall", "shalt",
+    "she", "should", "so", "that", "the", "thee", "their", "them", "then", "there", "these",
+    "they", "thine", "this", "those", "thou", "thy", "to", "unto", "upon", "us", "was",
+    "wast", "we", "were", "what", "when", "where", "which", "who", "whom", "whose", "will",
+    "wilt", "with", "would", "ye", "you", "your",
+}
 
 
 def _fetch_cached(cache_dir, url, filename):
@@ -159,8 +234,11 @@ def _norm_pos(code):
     return code
 
 
+def _strip_heb_vowels(w):
+    return "".join(c for c in unicodedata.normalize("NFD", w) if "\u05d0" <= c <= "\u05ea")
+
+
 def _osis_to_mybible_href(osis_ref):
-    """Convert STEPBible OSIS ref like 'Ezk.16.51' or 'Mat.5.3-Mat.5.12' to 'B:330 16:51'."""
     m = re.match(
         r"^([1-4]?[A-Za-z]+)\.(\d+)\.(\d+)(?:-(?:[1-4]?[A-Za-z]+\.)?(?:(\d+)\.)?(\d+))?$",
         osis_ref.strip(),
@@ -182,7 +260,6 @@ def _osis_to_mybible_href(osis_ref):
 
 
 def _link_strongs_refs(html_str, valid_topics):
-    """Turn inline H#### / G#### tokens (outside tags/anchors) into tappable S: links."""
     parts = _TAG_SPLIT_RE.split(html_str)
     in_a = False
     out = []
@@ -212,7 +289,6 @@ def _link_strongs_refs(html_str, valid_topics):
 
 
 def _color_orig_script(html_str):
-    """Color inline Greek & Hebrew Unicode spans in %COLOR_PURPLE% outside anchors/fonts."""
     parts = _TAG_SPLIT_RE.split(html_str)
     skip = 0
     out = []
@@ -233,12 +309,42 @@ def _color_orig_script(html_str):
     return "".join(out)
 
 
-def _sanitize_step_html(raw, valid_topics, balance_fn, link_refs_fn):
-    """Convert STEPBible TBESH/TBESG meaning markup into strictly balanced MyBible HTML."""
+def _link_lxx_hebrew_in_greek(html_str, heb_to_h):
+    """Turn Hebrew words inside Abbott-Smith '[in LXX ...]' notes into tappable S:H#### links."""
+    def _repl_block(m):
+        blk = m.group(1)
+        parts = _TAG_SPLIT_RE.split(blk)
+        in_a = False
+        out = []
+        for part in parts:
+            if not part:
+                continue
+            if part.startswith("<"):
+                low = part.lower()
+                if low.startswith("<a ") or low == "<a>":
+                    in_a = True
+                elif low.startswith("</a"):
+                    in_a = False
+                out.append(part)
+            elif in_a:
+                out.append(part)
+            else:
+                def _repl_hw(hm):
+                    w = hm.group(0)
+                    cands = heb_to_h.get(_strip_heb_vowels(w))
+                    if cands and len(cands) <= 2:
+                        return f"<a href='S:{cands[0]}'>{w}</a>"
+                    return w
+                out.append(re.sub(r"[\u0590-\u05FF]+", _repl_hw, part))
+        return "".join(out)
+
+    return _LXX_BLOCK_RE.sub(_repl_block, html_str)
+
+
+def _sanitize_step_html(raw, valid_topics, balance_fn, link_refs_fn, heb_to_h=None):
     if not raw:
         return ""
     s = raw.strip()
-    # Replace STEPBible <ref='OSIS'>label</ref> with temporary placeholders before escaping unknown tags
     links = []
 
     def _save_ref(m):
@@ -251,9 +357,7 @@ def _sanitize_step_html(raw, valid_topics, balance_fn, link_refs_fn):
         return f"\x00L{idx}\x00"
 
     s = _STEP_REF_RE.sub(_save_ref, s)
-    # Normalize allowed formatting tags & <br> splits
     s = re.sub(r"<\s*br\s*/?\s*>", "\n", s, flags=re.I)
-    # Preserve <b>, </b>, <i>, </i>, <em>, </em>, <sup>, </sup>, <sub>, </sub>; escape stray < / >
     allowed = []
 
     def _save_tag(m):
@@ -266,7 +370,6 @@ def _sanitize_step_html(raw, valid_topics, balance_fn, link_refs_fn):
         return f"\x00T{idx}\x00"
 
     s = re.sub(r"</?(b|i|em|sup|sub)>", _save_tag, s, flags=re.I)
-    # Drop any remaining unknown XML tags from STEPBible notes
     s = re.sub(r"<[^>]+>", "", s)
     s = html.escape(s)
     for idx, tag_str in enumerate(allowed):
@@ -274,7 +377,6 @@ def _sanitize_step_html(raw, valid_topics, balance_fn, link_refs_fn):
     for idx, lnk_str in enumerate(links):
         s = s.replace(f"\x00L{idx}\x00", lnk_str)
 
-    # Split lines into clean indented paragraphs
     paras = []
     for line in s.splitlines():
         line = line.strip()
@@ -294,26 +396,14 @@ def _sanitize_step_html(raw, valid_topics, balance_fn, link_refs_fn):
         line = balance_fn(line)
         line = link_refs_fn(line)
         line = _link_strongs_refs(line, valid_topics)
+        if heb_to_h:
+            line = _link_lxx_hebrew_in_greek(line, heb_to_h)
         line = _color_orig_script(line)
         paras.append(f"<p class='{cls}'>{line}</p>")
     return "".join(paras)
 
 
-# English function words stripped from KJV phrase edges when a content word remains
-_KJV_STOP_EDGE = {
-    "a", "an", "and", "are", "as", "at", "be", "because", "been", "being", "but", "by",
-    "did", "do", "dost", "doth", "for", "from", "had", "has", "hast", "hath", "have",
-    "he", "her", "him", "his", "i", "if", "in", "into", "is", "it", "its", "may", "me",
-    "might", "mine", "my", "no", "nor", "not", "of", "on", "or", "our", "shall", "shalt",
-    "she", "should", "so", "that", "the", "thee", "their", "them", "then", "there", "these",
-    "they", "thine", "this", "those", "thou", "thy", "to", "unto", "upon", "us", "was",
-    "wast", "we", "were", "what", "when", "where", "which", "who", "whom", "whose", "will",
-    "wilt", "with", "would", "ye", "you", "your",
-}
-
-
 def _clean_kjv_phrase(words):
-    """Trim leading/trailing KJV function words so 'for his mercy' groups cleanly with 'mercy'."""
     i, j = 0, len(words)
     while i < j - 1 and words[i] in _KJV_STOP_EDGE:
         i += 1
@@ -323,7 +413,7 @@ def _clean_kjv_phrase(words):
 
 
 def _extract_kjv_stats_and_morph(mod_dir, cache_dir):
-    """Compute exact KJV rendering counts, first occurrence, and copy morphology_indications from KJV.zip."""
+    """Compute exact KJV rendering counts, first occurrence, morph table, and unique <m> tags."""
     kjv_zip = os.path.join(mod_dir, "KJV.zip")
     assert os.path.exists(kjv_zip), f"Missing {kjv_zip}; build KJV before StrongPlus"
     tmp_db = os.path.join(cache_dir, "tmp_kjv_for_strongs.sqlite3")
@@ -336,29 +426,28 @@ def _extract_kjv_stats_and_morph(mod_dir, cache_dir):
         "SELECT indication, applicable_to, language, meaning FROM morphology_indications"
     ).fetchall()
 
-    # Tokenize verse into (word_text, [strong_nums]) keeping contiguous phrases per Strong's number
-    counts = {}       # "H1254" -> Counter({"created": 10, ...})
+    counts = {}
     totals = Counter()
-    first_occ = {}    # "H1254" -> (b, c, v)
+    first_occ = {}
+    used_morphs = set()
 
     word_tag_re = re.compile(r"([A-Za-z][A-Za-z'’-]*)(?:</?(?:i|J)>|[.,;:?!\"'’)\]])*((?:<S>\d+</S>)+)")
     s_num_re = re.compile(r"<S>(\d+)</S>")
+    m_tag_re = re.compile(r"<m>([^<]+)</m>")
 
     for b, c, v, txt in con.execute(
         "SELECT book_number, chapter, verse, text FROM verses ORDER BY book_number, chapter, verse"
     ):
         prefix = "H" if b < 470 else "G"
-        # Strip footnotes, morphology tags, paragraph breaks so word+<S> stays adjacent
+        used_morphs.update(m_tag_re.findall(txt))
         clean = re.sub(r"<[fm]>[^<]*</[fm]>|<pb/>|<br/>|</?[iJ]>", "", txt)
-        # Collect contiguous runs of words tagged with each Strong's number in this verse
-        active = {}  # strong_key -> list of words in current contiguous run
+        active = {}
         last_pos = -1
         for m in word_tag_re.finditer(clean):
             word = m.group(1).lower()
             skeys = [f"{prefix}{int(n)}" for n in s_num_re.findall(m.group(2))]
             gap = clean[last_pos:m.start()] if last_pos >= 0 else ""
             adjacent = last_pos >= 0 and gap.strip() == ""
-            # Flush any active Strong's number not continuing on this adjacent word
             for k in list(active.keys()):
                 if not (adjacent and k in skeys):
                     phrase = _clean_kjv_phrase(active.pop(k))
@@ -376,15 +465,30 @@ def _extract_kjv_stats_and_morph(mod_dir, cache_dir):
 
     con.close()
     os.remove(tmp_db)
-    return counts, totals, first_occ, morph_rows
+    return counts, totals, first_occ, morph_rows, used_morphs
+
+
+def _format_kjv_renderings(counter, total):
+    """Return top 12 clean KJV renderings (filtering stray stop-word singletons unless word is itself a particle)."""
+    all_items = counter.most_common()
+    content_items = [(w, n) for w, n in all_items if w not in _KJV_STOP_EDGE]
+    # Keep content renderings if they account for at least 35% of uses (else it's a true particle/preposition)
+    if content_items and sum(n for _, n in content_items) >= total * 0.35:
+        top_items = content_items[:12]
+    else:
+        top_items = all_items[:12]
+    rem = total - sum(n for _, n in top_items)
+    render_str = ", ".join(f"{html.escape(w)} ({n})" for w, n in top_items)
+    if rem > 0:
+        render_str += f", <em>+{rem} other</em>"
+    return render_str
 
 
 def _parse_hebrew_strong(xml_path):
-    """Parse OpenScriptures HebrewStrong.xml -> pron, xlit, lexeme, source_html, meaning, roots."""
     root = ET.parse(xml_path).getroot()
     ns_prefix = root.tag.split("}")[0] + "}" if "}" in root.tag else ""
     out = {}
-    edges = []  # (child, parent)
+    edges = []
     for e in root.iter(f"{ns_prefix}entry"):
         eid = e.attrib.get("id", "").strip()
         if not re.fullmatch(r"H\d+", eid):
@@ -423,7 +527,6 @@ def _parse_hebrew_strong(xml_path):
 
 
 def _parse_greek_strong(xml_path):
-    """Parse MorphGNT strongsgreek.xml -> pron, xlit, lexeme, derivation, def, roots."""
     root = ET.parse(xml_path).getroot()
     out = {}
     edges = []
@@ -470,7 +573,6 @@ def _parse_greek_strong(xml_path):
 
 
 def _parse_step_lexicon(path, prefix):
-    """Parse STEPBible TBESH or TBESG TSV -> OrderedDict[base_strong -> list of row dicts]."""
     groups = OrderedDict()
     pat = re.compile(rf"^{prefix}(\d{{4}})([A-Za-z])?$")
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -494,8 +596,77 @@ def _parse_step_lexicon(path, prefix):
     return groups
 
 
+def _parse_openscriptures_concise_bdb(bdb_xml_path, lexindex_xml_path):
+    """Parse OpenScriptures concise structured BDB -> dict[H# -> list of clean HTML sense blocks]."""
+    li_txt = open(lexindex_xml_path, encoding="utf-8", errors="replace").read()
+    li_root = ET.fromstring(re.sub(r'\s+xmlns="[^"]+"', "", li_txt, count=1))
+    strong_to_bdb = OrderedDict()
+    for e in li_root.iter("entry"):
+        xs = e.find("xref")
+        if xs is not None:
+            s, b = xs.attrib.get("strong"), xs.attrib.get("bdb")
+            if s and b and s.isdigit():
+                strong_to_bdb.setdefault(f"H{int(s)}", []).append(b)
+
+    bdb_txt = open(bdb_xml_path, encoding="utf-8", errors="replace").read()
+    bdb_root = ET.fromstring(re.sub(r'\s+xmlns="[^"]+"', "", bdb_txt, count=1))
+    bdb_by_id = {e.attrib["id"]: e for e in bdb_root.iter("entry") if e.attrib.get("id")}
+
+    def render_inline(el):
+        parts = []
+        if el.text:
+            parts.append(html.escape(el.text))
+        for ch in el:
+            if ch.tag in ("sense", "status"):
+                continue
+            inner = render_inline(ch)
+            if ch.tag == "def":
+                parts.append(f"<b>{inner}</b>")
+            elif ch.tag == "stem":
+                parts.append(f"<span class='gloss'><font color='%COLOR_GREEN%'>{inner}</font></span>")
+            elif ch.tag == "w":
+                parts.append(f"<font color='%COLOR_PURPLE%'>{inner}</font>")
+            elif ch.tag in ("em", "i", "asp", "pos"):
+                parts.append(f"<em>{inner}</em>")
+            else:
+                parts.append(inner)
+            if ch.tail:
+                parts.append(html.escape(ch.tail))
+        return re.sub(r"\s+", " ", "".join(parts)).strip()
+
+    def render_sense(s_el, depth=0):
+        out = []
+        num = s_el.attrib.get("n", "").strip()
+        prefix = f"<b>{html.escape(num)}.</b> " if num else ""
+        head_txt = render_inline(s_el)
+        cls = "def" if depth == 0 else ("sub1" if depth == 1 else "sub2")
+        if head_txt:
+            out.append(f"<p class='{cls}'>{prefix}{head_txt}</p>")
+        for sub in s_el.findall("sense"):
+            out.extend(render_sense(sub, min(depth + 1, 2)))
+        return out
+
+    result = {}
+    for hnum, bids in strong_to_bdb.items():
+        blocks = []
+        for bid in dict.fromkeys(bids):
+            el = bdb_by_id.get(bid)
+            if el is None:
+                continue
+            senses = el.findall("sense")
+            if not senses:
+                continue
+            rendered = []
+            for s_el in senses:
+                rendered.extend(render_sense(s_el, 0))
+            if rendered:
+                blocks.append("".join(rendered))
+        if blocks:
+            result[hnum] = blocks
+    return result
+
+
 def _build_cognate_groups(h_edges, g_edges, valid_topics):
-    """Build tight lexical cognate groups by immediate root (avoids transitive mega-chains via compounds)."""
     by_root = OrderedDict()
     for edges, skip in ((h_edges, set()), (g_edges, _SKIP_GREEK_BRIDGES)):
         for child, root in edges:
@@ -518,18 +689,33 @@ def _build_cognate_groups(h_edges, g_edges, valid_topics):
 
 
 def _norm_greek_key(word):
-    """Normalize polytonic Greek word to lowercase accent-stripped key for Abbott-Smith matching."""
     w = unicodedata.normalize("NFD", word.strip().lower())
     w = "".join(ch for ch in w if unicodedata.category(ch) != "Mn")
     return re.sub(r"[^α-ως]", "", w)
 
 
-def _build_synonym_groups(as_xml_path, valid_topics):
-    """Extract NT Greek synonym groups from Abbott-Smith's explicit SYN. blocks."""
+def _build_synonym_groups(as_xml_path, valid_topics, include_nt=True):
+    """Build native MyBible synonym groups: curated OT Girdlestone groups + Abbott-Smith/Trench NT groups."""
+    rows = []
+    seen_sets = set()
+    gid = 1
+
+    # 1. OT Hebrew synonym families
+    for grp in _OT_SYNONYM_GROUPS:
+        valid = tuple(sorted((s for s in grp if s in valid_topics), key=lambda x: int(x[1:])))
+        if len(valid) >= 2 and valid not in seen_sets:
+            seen_sets.add(valid)
+            for s in valid:
+                rows.append((gid, s))
+            gid += 1
+
+    if not include_nt:
+        return rows
+
+    # 2. NT Greek synonym families (Abbott-Smith SYN. + Trench §)
     txt = open(as_xml_path, encoding="utf-8", errors="replace").read()
     lemma_to_g = {}
     entry_syns = []
-
     trench_groups = {}
     for m in re.finditer(r'<entry\b[^>]*n="([^"]+)"[^>]*>(.*?)</entry>', txt, re.S):
         n_attr, body = m.group(1), m.group(2)
@@ -548,9 +734,6 @@ def _build_synonym_groups(as_xml_path, valid_topics):
         for tm in re.finditer(r"Syn\.</emph>,?\s*§+\s*([ivxlc]+)\b", body, re.I):
             trench_groups.setdefault(tm.group(1).lower(), set()).add(gnums[0])
 
-    rows = []
-    seen_sets = set()
-    gid = 1
     for g0, ref_words in entry_syns:
         grp = {g0}
         for rw in ref_words:
@@ -575,8 +758,84 @@ def _build_synonym_groups(as_xml_path, valid_topics):
     return rows
 
 
+def _build_lxx_reverse_map(tbesg, heb_to_h, valid_topics):
+    """Reverse-index TBESG '[in LXX ...]' notes -> dict[H# -> list of (G#, greek_lexeme)]."""
+    rev = OrderedDict()
+    for gnum, srows in tbesg.items():
+        if gnum not in valid_topics or not srows:
+            continue
+        g_lex = srows[0]["lexeme"]
+        for sr in srows:
+            for bm in _LXX_BLOCK_RE.finditer(sr["meaning"]):
+                for hw in re.findall(r"[\u0590-\u05FF]+", bm.group(1)):
+                    k = _strip_heb_vowels(hw)
+                    cands = heb_to_h.get(k)
+                    if len(k) >= 2 and cands and len(cands) <= 2:
+                        for hn in cands:
+                            lst = rev.setdefault(hn, [])
+                            if not any(x[0] == gnum for x in lst):
+                                lst.append((gnum, g_lex))
+    return rev
+
+
+def _build_morphology_topic_links(used_morphs, morph_rows):
+    """Map full KJV morphology codes to concise ⁂ grammar guide topics."""
+    meaning_by_ind = {ind: m for ind, app, _lang, m in morph_rows if not app}
+    out = []
+    for ind in sorted(used_morphs):
+        topic = None
+        if ind.startswith("TH"):
+            desc = meaning_by_ind.get(ind, "").lower()
+            if "ketiv" in desc or "marginal" in desc:
+                topic = "⁂KetivQere"
+            elif "hithpael" in desc or "hithpolel" in desc or "hishtaphel" in desc:
+                topic = "⁂Hithpael"
+            elif "hiphil" in desc:
+                topic = "⁂Hiphil"
+            elif "hophal" in desc:
+                topic = "⁂Hophal"
+            elif "piel" in desc or "polel" in desc or "poel" in desc:
+                topic = "⁂Piel"
+            elif "pual" in desc or "polal" in desc:
+                topic = "⁂Pual"
+            elif "niphal" in desc:
+                topic = "⁂Niphal"
+            elif "qal" in desc:
+                topic = "⁂Qal"
+            elif any(w in desc for w in ("peal", "pael", "aphel", "haphel", "ithpeel", "ithpaal", "peil", "shafel")):
+                topic = "⁂AramaicStem"
+        elif ind.startswith("V-"):
+            parts = ind.split("-")
+            tense_voice_mood = parts[1] if len(parts) > 1 else ""
+            # Strip leading '2' for second aorist/future/perfect (e.g. '2AAI' -> 'AAI')
+            tvm = tense_voice_mood.lstrip("2")
+            if len(tvm) >= 3:
+                mood = tvm[2]
+                tense = tvm[0]
+                if mood == "P":
+                    topic = "⁂Participle"
+                elif mood == "S":
+                    topic = "⁂Subjunctive"
+                elif mood == "M":
+                    topic = "⁂Imperative"
+                elif mood == "N":
+                    topic = "⁂Infinitive"
+                elif tense == "A":
+                    topic = "⁂Aorist"
+                elif tense == "P":
+                    topic = "⁂Present"
+                elif tense == "I":
+                    topic = "⁂Imperfect"
+                elif tense in ("R", "L"):
+                    topic = "⁂Perfect"
+                elif tense == "F":
+                    topic = "⁂Future"
+        if topic:
+            out.append((ind, topic))
+    return out
+
+
 def _expand_strongs_list(raw_str):
-    """Expand Aquifer Strong's strings like '251,256–57,740–41' into ['H251', 'H256', 'H257', ...]."""
     out = []
     for tok in re.split(r"[,;]+", raw_str):
         tok = tok.strip().rstrip("+")
@@ -586,7 +845,6 @@ def _expand_strongs_list(raw_str):
         if m_rng:
             a_str, b_str = m_rng.group(1), m_rng.group(2)
             a = int(a_str)
-            # Handle abbreviated end numbers like '168–69' -> 168..169, '704–05' -> 704..705
             if len(b_str) < len(a_str):
                 b = int(a_str[: len(a_str) - len(b_str)] + b_str)
             else:
@@ -605,7 +863,6 @@ def _expand_strongs_list(raw_str):
 
 
 def _parse_aquifer_bdb(cache_dir):
-    """Download & parse all 23 CC0 BibleAquifer BDB JSON files (real Arabic/Syriac/Ethiopic Unicode)."""
     aq_dir = os.path.join(cache_dir, "aquifer_bdb")
     os.makedirs(aq_dir, exist_ok=True)
 
@@ -615,9 +872,8 @@ def _parse_aquifer_bdb(cache_dir):
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         paths = list(ex.map(_fetch_one, AQUIFER_BDB_FILES))
 
-    by_strong = OrderedDict()  # "H1254" -> list of raw sub-entry HTML strings
-    cid_to_strong = {}         # "BDB01431" -> "H1254"
-
+    by_strong = OrderedDict()
+    cid_to_strong = {}
     p_block_re = re.compile(r"<p\b[^>]*>.*?</p>", re.S)
     str_re = re.compile(r'<span\s+class="strongs-number">([^<]+)</span>')
 
@@ -625,9 +881,7 @@ def _parse_aquifer_bdb(cache_dir):
         for item in json.loads(open(p, encoding="utf-8").read()):
             cid = item.get("content_id", "")
             body = re.sub(r"<style>.*?</style>", "", item.get("content", ""), flags=re.S)
-            # Split article into sub-entries keyed by each <p>'s <span class="strongs-number">
-            cur_hnums = []
-            cur_ps = []
+            cur_hnums, cur_ps = [], []
 
             def flush_sub():
                 nonlocal cur_hnums, cur_ps
@@ -637,8 +891,7 @@ def _parse_aquifer_bdb(cache_dir):
                         cid_to_strong[cid] = cur_hnums[0]
                     for hn in cur_hnums:
                         by_strong.setdefault(hn, []).append(chunk)
-                cur_hnums = []
-                cur_ps = []
+                cur_hnums, cur_ps = [], []
 
             for pm in p_block_re.finditer(body):
                 p_html = pm.group(0)
@@ -653,7 +906,6 @@ def _parse_aquifer_bdb(cache_dir):
                 if cur_hnums:
                     cur_ps.append(p_html)
             flush_sub()
-
     return by_strong, cid_to_strong
 
 
@@ -667,13 +919,42 @@ _AQ_RES_REF_RE = re.compile(
 )
 
 
-def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics, balance_fn):
-    """Convert CC0 BibleAquifer BDB HTML (w/ real Arabic/Syriac/Ethiopic Unicode) to balanced MyBible HTML."""
+def _balance_inline_strict(frag):
+    keep = {"b", "strong", "em", "i", "sup", "sub", "span", "font", "a"}
+    stack = []
+    out = []
+    for tok in _TAG_SPLIT_RE.split(frag):
+        if not tok:
+            continue
+        if tok.startswith("<"):
+            mo = re.match(r"^<([a-zA-Z0-9]+)(?:\s[^>]*)?>$", tok)
+            mc = re.match(r"^</([a-zA-Z0-9]+)\s*>$", tok)
+            if mo:
+                t = mo.group(1).lower()
+                if t in keep:
+                    if t == "a" and "a" in stack:
+                        continue
+                    stack.append(t)
+                    out.append(tok)
+            elif mc:
+                t = mc.group(1).lower()
+                if t in stack:
+                    while stack and stack[-1] != t:
+                        out.append(f"</{stack.pop()}>")
+                    if stack:
+                        stack.pop()
+                        out.append(f"</{t}>")
+        else:
+            out.append(tok.replace("<", "&lt;").replace(">", "&gt;"))
+    while stack:
+        out.append(f"</{stack.pop()}>")
+    return "".join(out)
+
+
+def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics):
     s = raw_html.strip()
-    # Strip redundant leading "[Str 1254]" tag since we're already inside the H1254 article
     s = re.sub(r'<abbr>\s*\[Str<span\s+class="strongs-number">[^<]+</span>\]\s*</abbr>\s*', "", s)
 
-    # Convert <data class="bible-ref" data-start-ref="BBCCCVVV" ...>label</data> -> tappable B: links
     def _repl_bref(m):
         sref, eref = m.group(1), m.group(2)
         label = re.sub(r"<[^>]+>", "", m.group(3)).strip()
@@ -691,7 +972,6 @@ def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics, balance_fn
 
     s = _AQ_BIBLE_REF_RE.sub(_repl_bref, s)
 
-    # Convert <data class="resource-ref" data-content-id="BDB...">inner</data> -> tappable S: links
     def _repl_rref(m):
         cid, inner = m.group(1), m.group(2).strip()
         target = cid_to_strong.get(cid)
@@ -701,15 +981,13 @@ def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics, balance_fn
         return inner
 
     s = _AQ_RES_REF_RE.sub(_repl_rref, s)
-
-    # Color all non-Roman scripts (Hebrew, Arabic, Syriac, Ethiopic, Greek, Samaritan, Persian) in %COLOR_PURPLE%
     s = re.sub(
         r'<span\s+class="(?:hebrew|arabic|syriac|ethiopic|greek|samaritan|persian)"[^>]*>',
         "<font color='%COLOR_PURPLE%'>",
         s,
     )
     s = re.sub(r'<span\s+class="[^"]*"[^>]*>', "", s)
-    s = s.replace("</span>", "</font>")  # unbalanced extra </font> cleaned by _balance_bdb_line
+    s = s.replace("</span>", "</font>")
     s = re.sub(r"</?(?:abbr|data|blockquote)\b[^>]*>", "", s)
     s = re.sub(r"<i\b[^>]*>", "<em>", s)
     s = s.replace("</i>", "</em>")
@@ -720,64 +998,117 @@ def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics, balance_fn
         line = re.sub(r"\s+", " ", raw_line).strip()
         if not line or not re.sub(r"<[^>]+>", "", line).strip():
             continue
-        line = _balance_bdb_line(line, balance_fn)
-        out.append(f"<p class='bdb'>{line}</p>")
+        out.append(f"<p class='bdb'>{_balance_inline_strict(line)}</p>")
     return "".join(out)
 
 
-def _balance_bdb_line(frag, _balance_fn):
-    """Strictly balance inline tags (b, em, i, sup, sub, span, font, a) on a single BDB paragraph."""
-    keep = {"b", "strong", "em", "i", "sup", "sub", "span", "font", "a"}
-    stack = []
-    out = []
-    for tok in _TAG_SPLIT_RE.split(frag):
-        if not tok:
-            continue
-        if tok.startswith("<"):
-            mo = re.match(r"^<([a-zA-Z0-9]+)(?:\s[^>]*)?>$", tok)
-            mc = re.match(r"^</([a-zA-Z0-9]+)\s*>$", tok)
-            if mo:
-                t = mo.group(1).lower()
-                if t in keep:
-                    # Never nest <a> inside <a>
-                    if t == "a" and "a" in stack:
-                        continue
-                    stack.append(t)
-                    out.append(tok)
-            elif mc:
-                t = mc.group(1).lower()
-                if t in stack:
-                    while stack and stack[-1] != t:
-                        out.append(f"</{stack.pop()}>")
-                    if stack:
-                        stack.pop()
-                        out.append(f"</{t}>")
-        else:
-            # Escape stray raw < or > in text nodes (entities already safe)
-            out.append(tok.replace("<", "&lt;").replace(">", "&gt;"))
-    while stack:
-        out.append(f"</{stack.pop()}>")
-    return "".join(out)
+def _write_strong_sqlite(
+    mod_dir, cache_dir, abbr, info_items, dict_rows, cognate_rows, synonym_rows,
+    morph_rows=None, morph_topic_rows=None
+):
+    db_name = f"{abbr}.dictionary.SQLite3"
+    zip_name = f"{abbr}.dictionary.zip"
+    db_path = os.path.join(cache_dir, db_name)
+    zip_path = os.path.join(mod_dir, zip_name)
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+    con = sqlite3.connect(db_path)
+    cur = con.cursor()
+    cur.execute("CREATE TABLE info (name TEXT, value TEXT)")
+    cur.execute(
+        "CREATE TABLE dictionary ("
+        "topic TEXT, definition TEXT NOT NULL, short_definition TEXT, "
+        "lexeme TEXT, transliteration TEXT, pronunciation TEXT)"
+    )
+    cur.executemany("INSERT INTO info (name, value) VALUES (?, ?)", info_items)
+    cur.executemany(
+        "INSERT INTO dictionary (topic, definition, short_definition, lexeme, transliteration, pronunciation) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        dict_rows,
+    )
+    cur.execute("CREATE UNIQUE INDEX dictionary_topic ON dictionary(topic ASC)")
+
+    if cognate_rows:
+        cur.execute("CREATE TABLE cognate_strong_numbers (group_id NUMERIC, strong_number TEXT)")
+        cur.executemany("INSERT INTO cognate_strong_numbers (group_id, strong_number) VALUES (?, ?)", cognate_rows)
+        cur.execute("CREATE INDEX cognate_strong_numbers_group ON cognate_strong_numbers(group_id)")
+        cur.execute("CREATE INDEX cognate_strong_numbers_number ON cognate_strong_numbers(strong_number)")
+
+    if synonym_rows:
+        cur.execute("CREATE TABLE synonymous_strong_numbers (group_id NUMERIC, strong_number TEXT)")
+        cur.executemany("INSERT INTO synonymous_strong_numbers (group_id, strong_number) VALUES (?, ?)", synonym_rows)
+        cur.execute("CREATE INDEX synonymous_strong_numbers_group ON synonymous_strong_numbers(group_id)")
+        cur.execute("CREATE INDEX synonymous_strong_numbers_number ON synonymous_strong_numbers(strong_number)")
+
+    if morph_rows:
+        cur.execute(
+            "CREATE TABLE morphology_indications ("
+            "indication TEXT, applicable_to TEXT, language TEXT, meaning TEXT)"
+        )
+        cur.executemany(
+            "INSERT INTO morphology_indications (indication, applicable_to, language, meaning) VALUES (?, ?, ?, ?)",
+            morph_rows,
+        )
+        cur.execute("CREATE INDEX morphology_indications_index ON morphology_indications(indication)")
+
+    if morph_topic_rows:
+        cur.execute("CREATE TABLE morphology_topics (indication TEXT, topic TEXT)")
+        cur.executemany("INSERT INTO morphology_topics (indication, topic) VALUES (?, ?)", morph_topic_rows)
+        cur.execute("CREATE UNIQUE INDEX morphology_topics_index ON morphology_topics (indication ASC)")
+
+    con.commit()
+    cur.execute("VACUUM")
+    con.close()
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.write(db_path, arcname=db_name)
+
+    size_kb = os.path.getsize(zip_path) / 1024
+    print(
+        f"Built {zip_name}: {len(dict_rows)} entries, {len(cognate_rows)} cognate links, "
+        f"{len(synonym_rows)} synonym links, {len(morph_rows or [])} morph rules, "
+        f"{len(morph_topic_rows or [])} grammar links, {size_kb:.1f} KB"
+    )
+    return zip_name
 
 
 def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, balance_fn):
-    """Build StrongPlus.dictionary.zip (Enhanced OT+NT Strong's Lexicon) and return registry metadata."""
+    """Build symmetric StrongPlus.dictionary.zip (OT TBESH+Concise BDB, NT Abbott-Smith, LXX bridge, grammar)."""
     scache = os.path.join(cache_dir, "strongs_src")
     tbesh_p = _fetch_cached(scache, TBESH_URL, "TBESH.txt")
     tbesg_p = _fetch_cached(scache, TBESG_URL, "TBESG.txt")
     hstrong_p = _fetch_cached(scache, HEBREW_STRONG_URL, "HebrewStrong.xml")
+    os_bdb_p = _fetch_cached(scache, OPENSCRIPTURES_BDB_URL, "BrownDriverBriggs.xml")
+    os_li_p = _fetch_cached(scache, OPENSCRIPTURES_LEXINDEX_URL, "LexicalIndex.xml")
     gstrong_p = _fetch_cached(scache, GREEK_STRONG_URL, "strongsgreek.xml")
     as_p = _fetch_cached(scache, ABBOTT_SMITH_URL, "abbott_smith.xml")
 
     tbesh = _parse_step_lexicon(tbesh_p, "H")
     tbesg = _parse_step_lexicon(tbesg_p, "G")
     hstrong, h_edges = _parse_hebrew_strong(hstrong_p)
+    concise_bdb = _parse_openscriptures_concise_bdb(os_bdb_p, os_li_p)
     gstrong, g_edges = _parse_greek_strong(gstrong_p)
-    unabridged_bdb, cid_to_strong = _parse_aquifer_bdb(scache)
-    kjv_counts, kjv_totals, kjv_first, morph_rows = _extract_kjv_stats_and_morph(mod_dir, cache_dir)
+    kjv_counts, kjv_totals, kjv_first, morph_rows, used_morphs = _extract_kjv_stats_and_morph(mod_dir, cache_dir)
 
-    all_topics = [f"H{i}" for i in range(1, 8675)] + [f"G{i}" for i in range(1, 5625)]
+    # Drop unused Strong's Greek gaps (G2717, G3203-G3302) that have neither STEP nor Strong's data
+    all_topics = [f"H{i}" for i in range(1, 8675)]
+    for i in range(1, 5625):
+        g = f"G{i}"
+        if (g in tbesg) or gstrong.get(g, {}).get("meaning") or gstrong.get(g, {}).get("lexeme") or (g in kjv_totals):
+            all_topics.append(g)
     valid_topics = set(all_topics)
+
+    # Build consonantal Hebrew -> H# map for bidirectional LXX OT <-> NT links
+    heb_to_h = {}
+    for i in range(1, 8675):
+        hn = f"H{i}"
+        srows = tbesh.get(hn)
+        lex = (srows[0]["lexeme"] if srows and srows[0]["lexeme"] else hstrong.get(hn, {}).get("lexeme", ""))
+        k = _strip_heb_vowels(lex)
+        if k:
+            heb_to_h.setdefault(k, []).append(hn)
+    lxx_rev = _build_lxx_reverse_map(tbesg, heb_to_h, valid_topics)
 
     dict_rows = []
     for topic in all_topics:
@@ -790,7 +1121,6 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         pron = base_meta.get("pron", "")
         pos = _norm_pos(step_rows[0]["morph"]) if step_rows else base_meta.get("pos", "")
 
-        # Crisp short_definition for MyBible tap balloon
         glosses = list(dict.fromkeys(r["gloss"] for r in step_rows if r.get("gloss")))
         if not glosses and base_meta.get("meaning"):
             glosses = [base_meta["meaning"][:75].rstrip(".,; ")]
@@ -805,9 +1135,8 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
             short_parts.append(f"· KJV {tot}×")
         short_def = " ".join(short_parts)
 
-        # Build rich theme-aware HTML article
         out = []
-        # 1. Header line: original word + transliteration + pronunciation + POS
+        # 1. Original script header
         hdr = []
         if lexeme:
             dir_attr = " dir='rtl'" if is_heb else ""
@@ -821,13 +1150,9 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         if hdr:
             out.append(f"<p class='head'>{' '.join(hdr)}</p>")
 
-        # 2. KJV rendering frequencies & first occurrence link (computed directly from KJV.zip)
+        # 2. Clean KJV rendering breakdown (stop-word singletons filtered) + first occurrence link
         if tot > 0:
-            top_items = kjv_counts[topic].most_common(12)
-            rem = tot - sum(n for _, n in top_items)
-            render_str = ", ".join(f"{html.escape(w)} ({n})" for w, n in top_items)
-            if rem > 0:
-                render_str += f", <em>+{rem} other</em>"
+            render_str = _format_kjv_renderings(kjv_counts[topic], tot)
             fb, fc, fv = kjv_first[topic]
             first_lbl = f"{NUM_TO_SHORT[fb]} {fc}:{fv}"
             out.append(
@@ -835,29 +1160,34 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
                 f"{render_str} · First: <a href='B:{fb} {fc}:{fv}'>{first_lbl}</a></p>"
             )
 
-        # 3. Etymology / root derivation with tappable S: links
+        # 3. OT -> NT Septuagint (LXX) Greek equivalents bridge
+        if is_heb and topic in lxx_rev:
+            lxx_links = ", ".join(
+                f"<a href='S:{g}'>{html.escape(gl)} ({g})</a>"
+                for g, gl in lxx_rev[topic][:8]
+            )
+            out.append(f"<p class='lxx'><b>LXX / NT:</b> {lxx_links}</p>")
+
+        # 4. Etymology / root derivation
         src_txt = base_meta.get("source", "").strip()
         if src_txt:
             src_html = _color_orig_script(_link_strongs_refs(html.escape(src_txt), valid_topics))
             out.append(f"<p class='etym'><b>Origin:</b> {src_html}</p>")
 
-        # 4. Lexical definition (STEPBible TBESH homographs/BDB or TBESG Abbott-Smith/LSJ; fallback to Strong's)
+        # 5. Symmetric lexical definition (OT: TBESH + concise OpenScriptures BDB when brief; NT: Abbott-Smith/LSJ)
         if step_rows:
             multi = len(step_rows) > 1
-            if multi:
-                out.append(f"<h4><font color='%COLOR_RED%'>Senses ({len(step_rows)})</font></h4>")
-            else:
-                out.append("<h4><font color='%COLOR_RED%'>Definition</font></h4>")
-            for idx, sr in enumerate(step_rows, 1):
+            out.append(f"<h4><font color='%COLOR_RED%'>{'Senses (' + str(len(step_rows)) + ')' if multi else 'Definition'}</font></h4>")
+            total_step_len = sum(len(sr["meaning"]) for sr in step_rows)
+            for sr in step_rows:
                 if multi:
-                    tag_lbl = sr["sub_id"]
                     s_pos = _norm_pos(sr["morph"])
                     s_gloss = html.escape(sr["gloss"] or "")
                     s_lex = html.escape(sr["lexeme"]) if sr["lexeme"] and sr["lexeme"] != lexeme else ""
                     lex_bit = f" <font color='%COLOR_PURPLE%'>{s_lex}</font>" if s_lex else ""
                     pos_bit = f" <span class='pos'>({html.escape(s_pos)})</span>" if s_pos else ""
                     out.append(
-                        f"<p class='sense-head'><b>[{html.escape(tag_lbl)}]</b>{lex_bit} "
+                        f"<p class='sense-head'><b>[{html.escape(sr['sub_id'])}]</b>{lex_bit} "
                         f"<span class='gloss'><font color='%COLOR_GREEN%'>{s_gloss}</font></span>{pos_bit}</p>"
                     )
                 elif sr["gloss"]:
@@ -866,51 +1196,31 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
                         f"{html.escape(sr['gloss'])}</font></span></p>"
                     )
                 if sr["meaning"]:
-                    out.append(_sanitize_step_html(sr["meaning"], valid_topics, balance_fn, link_refs_fn))
+                    out.append(
+                        _sanitize_step_html(
+                            sr["meaning"], valid_topics, balance_fn, link_refs_fn,
+                            heb_to_h=(None if is_heb else heb_to_h),
+                        )
+                    )
+            # Enrich brief OT STEPBible entries (e.g. H2617 chesed) with clean OpenScriptures BDB sense tree
+            if is_heb and total_step_len <= 160 and topic in concise_bdb:
+                out.append("<h4><font color='%COLOR_RED%'>BDB Sense Outline</font></h4>")
+                out.append("<hr>".join(concise_bdb[topic]))
         elif base_meta.get("meaning"):
             out.append("<h4><font color='%COLOR_RED%'>Definition</font></h4>")
             m_html = _color_orig_script(_link_strongs_refs(html.escape(base_meta["meaning"]), valid_topics))
             out.append(f"<p class='def'>{m_html}</p>")
-        else:
-            out.append("<p class='def'><em>No definition available.</em></p>")
-
-        # 5. Full Unabridged BDB (1906) from CC0 BibleAquifer (w/ real Arabic/Syriac/Ethiopic Unicode)
-        if is_heb and topic in unabridged_bdb:
-            bdb_chunks = [
-                _sanitize_aquifer_bdb_html(raw_entry, cid_to_strong, valid_topics, balance_fn)
-                for raw_entry in unabridged_bdb[topic]
-            ]
-            bdb_chunks = [c for c in bdb_chunks if c]
-            if bdb_chunks:
-                out.append("<h4><font color='%COLOR_RED%'>Unabridged BDB</font></h4>")
-                out.append("<hr>".join(bdb_chunks))
 
         dict_rows.append((topic, "".join(out), short_def, lexeme, xlit, pron))
 
+    # 6. Append ⁂ Grammar Guide topics for native MyBible morphology_topics hyperlinks
+    for g_topic, (title, body) in _GRAMMAR_TOPICS.items():
+        g_html = f"<h4><font color='%COLOR_RED%'>{html.escape(title)}</font></h4><p class='def'>{body}</p>"
+        dict_rows.append((g_topic, g_html, title, "", "", ""))
+
     cognate_rows = _build_cognate_groups(h_edges, g_edges, valid_topics)
-    synonym_rows = _build_synonym_groups(as_p, valid_topics)
-
-    db_name = "StrongPlus.dictionary.SQLite3"
-    zip_name = "StrongPlus.dictionary.zip"
-    db_path = os.path.join(cache_dir, db_name)
-    zip_path = os.path.join(mod_dir, zip_name)
-    if os.path.exists(db_path):
-        os.remove(db_path)
-
-    con = sqlite3.connect(db_path)
-    cur = con.cursor()
-    cur.execute("CREATE TABLE info (name TEXT, value TEXT)")
-    cur.execute(
-        "CREATE TABLE dictionary ("
-        "topic TEXT, definition TEXT NOT NULL, short_definition TEXT, "
-        "lexeme TEXT, transliteration TEXT, pronunciation TEXT)"
-    )
-    cur.execute("CREATE TABLE cognate_strong_numbers (group_id NUMERIC, strong_number TEXT)")
-    cur.execute("CREATE TABLE synonymous_strong_numbers (group_id NUMERIC, strong_number TEXT)")
-    cur.execute(
-        "CREATE TABLE morphology_indications ("
-        "indication TEXT, applicable_to TEXT, language TEXT, meaning TEXT)"
-    )
+    synonym_rows = _build_synonym_groups(as_p, valid_topics, include_nt=True)
+    morph_topic_rows = _build_morphology_topic_links(used_morphs, morph_rows)
 
     description = "Enhanced Strong's Hebrew & Greek Lexicon (BDB, Abbott-Smith & KJV)"
     info_items = [
@@ -921,68 +1231,40 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         (
             "detailed_info",
             "<h2>Enhanced Strong's Hebrew &amp; Greek Lexicon (StrongPlus)</h2>"
-            "<p>Unified OT &amp; NT Strong's lexicon (<b>14,298 entries</b>: H1–H8674 &amp; G1–G5624) "
-            "combining modern Tyndale House scholarship with classic lexicons:</p>"
-            "<p>• <b>Hebrew &amp; Aramaic (STEPBible TBESH + Full Unabridged BDB):</b> Crisp summary "
-            "glosses with <b>1,392 disambiguated homograph splits</b> at top, followed by complete "
-            "<b>Unabridged Brown-Driver-Briggs (1906)</b> with 165,000+ tappable OT verse citations, "
-            "idioms, stem breakdowns, and Semitic cognates.</p>"
-            "<p>• <b>Greek NT (TBESG / Abbott-Smith):</b> Full Abbott-Smith &amp; LSJ definitions with "
-            "<b>Septuagint (LXX) Hebrew equivalents</b> and tappable Scripture links.</p>"
-            "<p>• <b>Exact KJV Renderings:</b> Translation frequency counts &amp; first-occurrence verse "
-            "links computed directly from Pure Cambridge Edition KJV.</p>"
-            "<p>• <b>Native Cognates, Synonyms &amp; Morphology:</b> Root-family cognate links, "
-            "Abbott-Smith NT Greek synonyms, and 1,230 OT/NT morphology decoding rules.</p>"
-            "<p>Sources: STEPBible.org / Tyndale House Cambridge (CC BY 4.0), OpenScriptures "
-            "HebrewStrong (CC BY 4.0), MorphGNT Strong's Greek (PD), Abbott-Smith TEI (CC BY-SA / PD).</p>",
+            "<p>Balanced, mobile-friendly OT &amp; NT Strong's lexicon (<b>14,197 lexical entries</b> + "
+            "<b>18 grammar guides</b>) designed for daily study alongside KJV:</p>"
+            "<p>• <b>Hebrew &amp; Aramaic (STEPBible TBESH + Concise BDB):</b> BDB-grounded outlines with "
+            "<b>1,392 disambiguated homograph splits</b>, enriched with OpenScriptures structured BDB sense trees.</p>"
+            "<p>• <b>Greek NT (STEPBible TBESG / Abbott-Smith &amp; LSJ):</b> Full scholarly definitions with "
+            "tappable Scripture &amp; Septuagint Hebrew links.</p>"
+            "<p>• <b>Bidirectional LXX Bridge (OT ↔ NT):</b> Tappable Greek NT equivalents on 1,800+ Hebrew "
+            "entries and tappable Hebrew roots inside Greek LXX notes.</p>"
+            "<p>• <b>Exact KJV Renderings, Cognates, OT+NT Synonyms &amp; Morphology Guides:</b> Clean KJV "
+            "frequency counts from Pure Cambridge Edition KJV, 16,600+ root cognate links, OT Girdlestone + NT "
+            "Abbott-Smith/Trench synonyms, and tap-to-explain Hebrew stem &amp; Greek tense/mood grammar guides.</p>"
+            "<p><i>For full 1906 scholarly citations &amp; Semitic cognates (Arabic/Syriac/Ethiopic), also install "
+            "the companion <b>BDB</b> module from this registry.</i></p>",
         ),
         (
             "origin",
-            f"{update_date} Built from STEPBible TBESH/TBESG (CC BY 4.0, https://github.com/STEPBible/STEPBible-Data), "
-            "BibleAquifer Unabridged BDB (CC0, https://github.com/BibleAquifer/BDBHebrewLexicon — with human-reviewed "
-            "Arabic, Syriac, Ethiopic, Persian & Samaritan Unicode glyphs), OpenScriptures HebrewStrong (CC BY 4.0), "
-            "MorphGNT Strong's Greek (PD), Abbott-Smith TEI, and Pure Cambridge Edition KJV counts.",
+            f"{update_date} Built from STEPBible TBESH/TBESG (CC BY 4.0), OpenScriptures HebrewStrong &amp; BDB "
+            "(CC BY 4.0), MorphGNT Strong's Greek (PD), Abbott-Smith TEI, and Pure Cambridge Edition KJV counts.",
         ),
-        ("history_of_changes", f"({update_date}) Initial release (14,298 OT+NT entries: STEPBible homographs, full Unabridged BDB, Abbott-Smith/LSJ + LXX, KJV counts, cognates, synonyms & morphology)."),
+        (
+            "history_of_changes",
+            f"({update_date}) Symmetric OT/NT layout (concise BDB outline), bidirectional LXX OT↔NT links, "
+            "OT Hebrew synonyms, clean KJV counts, dropped 101 unused stubs, added grammar guides.",
+        ),
         ("cognate_strong_numbers_info", "Cognates: %s"),
         ("synonymous_strong_numbers_info", "Synonyms: %s"),
+        ("morphology_topic_reference", " — <a href='S:%s'>%s</a>"),
+        ("morphology_topic_reference_en", " — <a href='S:%s'>%s</a>"),
         ("html_style", LEXICON_HTML_STYLE),
     ]
-    cur.executemany("INSERT INTO info (name, value) VALUES (?, ?)", info_items)
-    cur.executemany(
-        "INSERT INTO dictionary (topic, definition, short_definition, lexeme, transliteration, pronunciation) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        dict_rows,
-    )
-    cur.execute("CREATE UNIQUE INDEX dictionary_topic ON dictionary(topic ASC)")
 
-    cur.executemany("INSERT INTO cognate_strong_numbers (group_id, strong_number) VALUES (?, ?)", cognate_rows)
-    cur.execute("CREATE INDEX cognate_strong_numbers_group ON cognate_strong_numbers(group_id)")
-    cur.execute("CREATE INDEX cognate_strong_numbers_number ON cognate_strong_numbers(strong_number)")
-
-    cur.executemany("INSERT INTO synonymous_strong_numbers (group_id, strong_number) VALUES (?, ?)", synonym_rows)
-    cur.execute("CREATE INDEX synonymous_strong_numbers_group ON synonymous_strong_numbers(group_id)")
-    cur.execute("CREATE INDEX synonymous_strong_numbers_number ON synonymous_strong_numbers(strong_number)")
-
-    cur.executemany(
-        "INSERT INTO morphology_indications (indication, applicable_to, language, meaning) VALUES (?, ?, ?, ?)",
-        morph_rows,
-    )
-    cur.execute("CREATE INDEX morphology_indications_index ON morphology_indications(indication)")
-
-    con.commit()
-    cur.execute("VACUUM")
-    con.close()
-
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        zf.write(db_path, arcname=db_name)
-
-    size_kb = os.path.getsize(zip_path) / 1024
-    cog_groups = len({g for g, _ in cognate_rows})
-    syn_groups = len({g for g, _ in synonym_rows})
-    print(
-        f"Built {zip_name}: {len(dict_rows)} entries, {cog_groups} cognate groups ({len(cognate_rows)} links), "
-        f"{syn_groups} synonym groups ({len(synonym_rows)} links), {len(morph_rows)} morph rules, {size_kb:.1f} KB"
+    zip_name = _write_strong_sqlite(
+        mod_dir, cache_dir, "StrongPlus", info_items, dict_rows,
+        cognate_rows, synonym_rows, morph_rows=morph_rows, morph_topic_rows=morph_topic_rows,
     )
     return {
         "download_url": f"{base_raw}/modules/{zip_name}",
@@ -991,7 +1273,113 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         "description": description,
         "update_date": update_date,
         "update_info": (
-            f"({update_date}) Initial release (14,298 OT+NT entries: STEPBible homographs + full Unabridged BDB, "
-            "Abbott-Smith/LSJ + LXX Hebrew, exact KJV counts, cognates, synonyms & morphology)"
+            f"({update_date}) Symmetric OT/NT lexicon with concise BDB sense trees, bidirectional LXX OT↔NT links, "
+            "OT+NT synonyms, clean KJV counts, and tap-to-explain grammar guides"
+        ),
+    }
+
+
+def build_bdb_unabridged(mod_dir, cache_dir, base_raw, update_date):
+    """Build standalone BDB.dictionary.zip — CC0 Unabridged BDB (1906) w/ Arabic/Syriac/Ethiopic Unicode."""
+    scache = os.path.join(cache_dir, "strongs_src")
+    tbesh_p = _fetch_cached(scache, TBESH_URL, "TBESH.txt")
+    hstrong_p = _fetch_cached(scache, HEBREW_STRONG_URL, "HebrewStrong.xml")
+
+    tbesh = _parse_step_lexicon(tbesh_p, "H")
+    hstrong, h_edges = _parse_hebrew_strong(hstrong_p)
+    unabridged_bdb, cid_to_strong = _parse_aquifer_bdb(scache)
+    kjv_counts, kjv_totals, kjv_first, _morph, _used = _extract_kjv_stats_and_morph(mod_dir, cache_dir)
+
+    all_h = [f"H{i}" for i in range(1, 8675)]
+    valid_h = set(all_h)
+
+    dict_rows = []
+    for topic in all_h:
+        if topic not in unabridged_bdb:
+            continue
+        step_rows = tbesh.get(topic, [])
+        base_meta = hstrong.get(topic, {})
+        lexeme = (step_rows[0]["lexeme"] if step_rows and step_rows[0]["lexeme"] else base_meta.get("lexeme", ""))
+        xlit = (step_rows[0]["xlit"] if step_rows and step_rows[0]["xlit"] else base_meta.get("xlit", ""))
+        pron = base_meta.get("pron", "")
+        pos = _norm_pos(step_rows[0]["morph"]) if step_rows else base_meta.get("pos", "")
+
+        glosses = list(dict.fromkeys(r["gloss"] for r in step_rows if r.get("gloss")))
+        short_gloss = " / ".join(glosses[:3]) if glosses else (base_meta.get("meaning", "")[:70] or topic)
+        tot = kjv_totals.get(topic, 0)
+        short_def = f"{short_gloss} ({pos}) · KJV {tot}×" if (pos and tot) else short_gloss
+
+        out = []
+        hdr = []
+        if lexeme:
+            hdr.append(f"<span class='orig' dir='rtl'><font color='%COLOR_PURPLE%'>{html.escape(lexeme)}</font></span>")
+        if xlit:
+            hdr.append(f"<span class='xlit'>{html.escape(xlit)}</span>")
+        if pron:
+            hdr.append(f"<span class='pos'>[{html.escape(pron)}]</span>")
+        if pos:
+            hdr.append(f"<span class='pos'>— {html.escape(pos)}</span>")
+        if hdr:
+            out.append(f"<p class='head'>{' '.join(hdr)}</p>")
+        if tot > 0:
+            render_str = _format_kjv_renderings(kjv_counts[topic], tot)
+            fb, fc, fv = kjv_first[topic]
+            out.append(
+                f"<p class='kjv'><span class='gloss'><font color='%COLOR_GREEN%'>KJV ({tot}×):</font></span> "
+                f"{render_str} · First: <a href='B:{fb} {fc}:{fv}'>{NUM_TO_SHORT[fb]} {fc}:{fv}</a></p>"
+            )
+
+        bdb_chunks = [
+            _sanitize_aquifer_bdb_html(raw_entry, cid_to_strong, valid_h)
+            for raw_entry in unabridged_bdb[topic]
+        ]
+        bdb_chunks = [c for c in bdb_chunks if c]
+        if not bdb_chunks:
+            continue
+        out.append("<hr>".join(bdb_chunks))
+        dict_rows.append((topic, "".join(out), short_def, lexeme, xlit, pron))
+
+    cognate_rows = _build_cognate_groups(h_edges, [], valid_h)
+    synonym_rows = _build_synonym_groups("", valid_h, include_nt=False)
+
+    description = "Unabridged Brown-Driver-Briggs Hebrew Lexicon (1906, Full Unicode)"
+    info_items = [
+        ("language", "en"),
+        ("type", "strong lexicon"),
+        ("is_strong", "true"),
+        ("description", description),
+        (
+            "detailed_info",
+            "<h2>Unabridged Brown-Driver-Briggs Hebrew &amp; Aramaic Lexicon (1906)</h2>"
+            "<p>Complete scholarly Old Testament lexicon (<b>7,980 Strong's entries</b>) built from "
+            "CC0 <b>BibleAquifer/BDBHebrewLexicon</b> with human-reviewed Unicode transcriptions of "
+            "<b>Arabic, Syriac, Ethiopic (Ge'ez), Samaritan &amp; Persian</b> cognates (zero missing placeholders).</p>"
+            "<p>Includes 165,000+ tappable OT Scripture citations, Hebrew idioms, grammatical stem "
+            "breakdowns, KJV rendering counts, and native Cognate &amp; OT Synonym links. Companion "
+            "reference module to <b>StrongPlus</b> for deep Old Testament word study.</p>",
+        ),
+        (
+            "origin",
+            f"{update_date} Public domain / CC0 (1906). Built from https://github.com/BibleAquifer/BDBHebrewLexicon "
+            "(CC0) with OpenScriptures HebrewStrong &amp; Pure Cambridge Edition KJV counts.",
+        ),
+        ("history_of_changes", f"({update_date}) Initial standalone release (7,980 entries, full Semitic Unicode)."),
+        ("cognate_strong_numbers_info", "Cognates: %s"),
+        ("synonymous_strong_numbers_info", "Synonyms: %s"),
+        ("html_style", LEXICON_HTML_STYLE),
+    ]
+
+    zip_name = _write_strong_sqlite(
+        mod_dir, cache_dir, "BDB", info_items, dict_rows, cognate_rows, synonym_rows
+    )
+    return {
+        "download_url": f"{base_raw}/modules/{zip_name}",
+        "file_name": zip_name,
+        "language_code": "en",
+        "description": description,
+        "update_date": update_date,
+        "update_info": (
+            f"({update_date}) Initial release — standalone Unabridged BDB (1906) with real Arabic, "
+            "Syriac, Ethiopic, Samaritan & Persian Unicode glyphs and 165k+ tappable OT links"
         ),
     }

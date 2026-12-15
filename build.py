@@ -2981,20 +2981,30 @@ def verify_dictionary_module(mod, zip_path):
     assert idx is not None, f"Missing dictionary_topic index in {mod['file_name']}"
     cnt = con.execute("SELECT COUNT(*) FROM dictionary").fetchone()[0]
     if info["type"] == "strong lexicon":
-        assert cnt == 14298, f"Expected 14298 Strong's entries (8674 H + 5624 G), got {cnt}"
         assert info.get("is_strong") == "true"
         cog_cnt = con.execute("SELECT COUNT(*) FROM cognate_strong_numbers").fetchone()[0]
         syn_cnt = con.execute("SELECT COUNT(*) FROM synonymous_strong_numbers").fetchone()[0]
-        morph_cnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
-        assert cog_cnt > 3000 and syn_cnt >= 250 and morph_cnt > 1000, (cog_cnt, syn_cnt, morph_cnt)
-        # Spot check canonical H/G entries & homograph disambiguation
-        h2617 = con.execute("SELECT definition, short_definition FROM dictionary WHERE topic='H2617'").fetchone()
-        assert h2617 and "H2617A" in h2617[0] and "H2617B" in h2617[0] and "Unabridged BDB" in h2617[0] and "href='B:" in h2617[0], "Missing H2617 homograph/BDB"
-        h1254 = con.execute("SELECT definition FROM dictionary WHERE topic='H1254'").fetchone()[0]
-        assert re.search(r"[\u0600-\u06FF]", h1254) and re.search(r"[\u0700-\u074F]", h1254), "Missing Arabic/Syriac Unicode in H1254"
-        assert "placeholder" not in h1254.lower(), "Leftover placeholder in H1254"
-        g1344 = con.execute("SELECT definition, short_definition FROM dictionary WHERE topic='G1344'").fetchone()
-        assert g1344 and "href='B:" in g1344[0] and "KJV (" in g1344[0], "Missing G1344 links/KJV count"
+        if mod["file_name"] == "StrongPlus.dictionary.zip":
+            assert cnt >= 14200, f"Expected >=14200 StrongPlus entries (OT+NT+grammar), got {cnt}"
+            stub_cnt = con.execute("SELECT COUNT(*) FROM dictionary WHERE definition LIKE '%No definition available%'").fetchone()[0]
+            assert stub_cnt == 0, f"Found {stub_cnt} empty stub entries in StrongPlus"
+            morph_cnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
+            mtop_cnt = con.execute("SELECT COUNT(*) FROM morphology_topics").fetchone()[0]
+            assert cog_cnt > 10000 and syn_cnt >= 350 and morph_cnt > 1000 and mtop_cnt > 400, (cog_cnt, syn_cnt, morph_cnt, mtop_cnt)
+            h2617 = con.execute("SELECT definition FROM dictionary WHERE topic='H2617'").fetchone()[0]
+            assert "H2617A" in h2617 and "H2617B" in h2617 and "BDB Sense Outline" in h2617, "Missing H2617 homograph/concise BDB"
+            h6663 = con.execute("SELECT definition FROM dictionary WHERE topic='H6663'").fetchone()[0]
+            assert "LXX / NT:" in h6663 and "href='S:G" in h6663, "Missing OT->NT LXX bridge on H6663"
+            g1344 = con.execute("SELECT definition FROM dictionary WHERE topic='G1344'").fetchone()[0]
+            assert "href='B:" in g1344 and "href='S:H" in g1344 and "KJV (" in g1344, "Missing G1344 links/LXX/KJV"
+            assert ", he (" not in g1344 and ", is (" not in g1344, "Stop-word noise left in G1344 KJV list"
+        elif mod["file_name"] == "BDB.dictionary.zip":
+            assert cnt >= 7900, f"Expected >=7900 BDB entries, got {cnt}"
+            h1254 = con.execute("SELECT definition FROM dictionary WHERE topic='H1254'").fetchone()[0]
+            assert re.search(r"[\u0600-\u06FF]", h1254) and re.search(r"[\u0700-\u074F]", h1254), "Missing Arabic/Syriac Unicode in BDB H1254"
+            assert "placeholder" not in h1254.lower(), "Leftover placeholder in BDB H1254"
+            morph_cnt = 0
+            mtop_cnt = 0
     else:
         assert cnt >= 400, f"Expected >=400 dictionary entries, got {cnt}"
     for topic, defn in con.execute("SELECT topic, definition FROM dictionary"):
@@ -3003,7 +3013,7 @@ def verify_dictionary_module(mod, zip_path):
     if info["type"] == "strong lexicon":
         print(
             f"  Verified {mod['file_name']}: {cnt} topics, {cog_cnt} cognate links, "
-            f"{syn_cnt} synonym links, {morph_cnt} morph rules, 0 unbalanced tags"
+            f"{syn_cnt} synonym links, {morph_cnt} morph rules, {mtop_cnt} grammar links, 0 unbalanced tags"
         )
     else:
         print(f"  Verified {mod['file_name']}: {cnt} dictionary topics, 0 unbalanced tags")
@@ -3179,10 +3189,14 @@ def main():
     strong_mod = build_strongs.build_strongs_plus(
         MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, link_scripture_refs, balance_inline_tags
     )
+    bdb_mod = build_strongs.build_bdb_unabridged(
+        MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE
+    )
     modules = [
         kjv_mod,
         dict_mod,
         strong_mod,
+        bdb_mod,
         build_calvin_ccel(),
         henry_mod,
         build_poole(),

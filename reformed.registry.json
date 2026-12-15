@@ -25,7 +25,15 @@
       "language_code": "en",
       "description": "Enhanced Strong's Hebrew & Greek Lexicon (BDB, Abbott-Smith & KJV)",
       "update_date": "2026-12-14",
-      "update_info": "(2026-12-14) Replaced BDB placeholders with real human-reviewed Arabic, Syriac, Ethiopic, Samaritan & Persian Unicode glyphs (CC0 BibleAquifer BDB)"
+      "update_info": "(2026-12-14) Symmetric OT/NT lexicon with concise BDB sense trees, bidirectional LXX OT↔NT links, OT+NT synonyms, clean KJV counts, and tap-to-explain grammar guides"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/BDB.dictionary.zip",
+      "file_name": "BDB.dictionary.zip",
+      "language_code": "en",
+      "description": "Unabridged Brown-Driver-Briggs Hebrew Lexicon (1906, Full Unicode)",
+      "update_date": "2026-12-14",
+      "update_info": "(2026-12-14) Initial release — standalone Unabridged BDB (1906) with real Arabic, Syriac, Ethiopic, Samaritan & Persian Unicode glyphs and 165k+ tappable OT links"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Calvin.commentaries.zip",
