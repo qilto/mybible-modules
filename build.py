@@ -2186,6 +2186,670 @@ def build_trapp():
     )
 
 
+def fetch_eebo_xml(tcp_id):
+    """Download & parse a CC0 EEBO-TCP TEI P5 XML file from textcreationpartnership."""
+    path = fetch_cached(
+        f"https://raw.githubusercontent.com/textcreationpartnership/{tcp_id}/master/{tcp_id}.xml",
+        f"eebo_{tcp_id}.xml",
+    )
+    txt = open(path, encoding="utf-8", errors="replace").read()
+    txt = re.sub(r'\s+xmlns="[^"]+"', "", txt, count=1)
+    return ET.fromstring(txt)
+
+
+def render_tei_inline(el):
+    """Render an EEBO-TCP TEI P5 inline element to balanced HTML (normalizing long-s and EOL hyphens)."""
+    tag = el.tag
+    if tag in ("pb", "milestone", "fw"):
+        return ""
+    if tag == "g":
+        ref = el.attrib.get("ref", "")
+        if ref in ("char:EOLhyphen", "char:EOLunhyphen", "char:punc", "char:cmbAbbrStroke"):
+            return ""
+        return html.escape((el.text or "").replace("ſ", "s"))
+    if tag == "gap":
+        return "[…]"
+    if tag == "note":
+        inner = render_tei_children(el).strip()
+        return f" ({inner})" if inner else ""
+    inner = render_tei_children(el)
+    if not inner:
+        return ""
+    if tag == "hi":
+        return f"<em>{inner}</em>"
+    if tag in ("sup", "sub"):
+        return f"<{tag}>{inner}</{tag}>"
+    return inner
+
+
+def render_tei_children(el):
+    buf = []
+    if el.text:
+        buf.append(html.escape(el.text.replace("ſ", "s")))
+    for ch in el:
+        buf.append(render_tei_inline(ch))
+        if ch.tail:
+            buf.append(html.escape(ch.tail.replace("ſ", "s")))
+    return "".join(buf)
+
+
+_DICKSON_Q_VERSE_RE = re.compile(
+    r"^(?:Vers?e?s?|Ve\.?|V)(?:\[…\]|\s|[.:▪])*\s*(?P<nums>\d{1,3}(?:\s*(?:[-–—]|,|&|and)\s*\d{1,3})*)",
+    re.I,
+)
+_DICKSON_Q_BARE_VER_RE = re.compile(r"^(?:Vers?e?s?|Ve)\.\s+[A-Z]", re.I)
+# Normalize 17th-c I->J on common Bible names so Scripture cross-refs link properly
+_DICKSON_IJ_RE = re.compile(
+    r"\b(I)(esus|ohn|ames|ude|udas|acob|oseph|erusalem|eremiah|oel|onah|ob|oshua|udges)\b"
+)
+
+
+def _norm_dickson_text(s):
+    s = _DICKSON_IJ_RE.sub(lambda m: "J" + m.group(2), s)
+    return s.replace("IESUS", "JESUS")
+
+
+def _parse_dickson_q_verses(plain, prev_v=0):
+    s = plain.strip()
+    m = _DICKSON_Q_VERSE_RE.match(s)
+    scan_from = 0
+    if m:
+        nums = [int(x) for x in re.findall(r"\d{1,3}", m.group("nums"))]
+        v1 = nums[0]
+        v2 = max(n for n in nums if n <= 176) if any(n <= 176 for n in nums) else v1
+        if v1 < 1 or v1 > 176:
+            return None
+        scan_from = m.end()
+    else:
+        m2 = re.match(r"^(\d{1,3})\.?\s+[A-Z]", s)
+        if m2:
+            v1 = int(m2.group(1))
+            if v1 < 1 or v1 > 176 or (prev_v and (v1 < prev_v or v1 > prev_v + 25)):
+                return None
+            v2 = v1
+            scan_from = m2.end()
+        elif _DICKSON_Q_BARE_VER_RE.match(s):
+            v1 = prev_v + 1 if prev_v < 176 else 1
+            v2 = v1
+        else:
+            return None
+    # Detect embedded subsequent verse numbers inside the same <q> (e.g. "... 2. But his delight ...")
+    cur = v2
+    for em in re.finditer(r"(?:^|\s)(\d{1,3})\.\s+[A-Z]", s[scan_from:]):
+        nv = int(em.group(1))
+        if cur < nv <= cur + 2 and nv <= 176:
+            cur = nv
+    return (v1, cur)
+
+
+def _format_dickson_q(q_html):
+    q = _norm_dickson_text(q_html.strip())
+    # Fix 17th-c drop-cap words after leading "Ver. 1." (e.g. "<em>Ver. 1.</em> BLessed" -> "Blessed")
+    q = re.sub(
+        r"^((?:<em>)?(?:Vers?e?s?|Ve\.?|V)\.?\s*\d{1,3}\.?(?:</em>)?\s+)([A-Z]{2})([a-z])",
+        lambda m: m.group(1) + m.group(2)[0] + m.group(2)[1].lower() + m.group(3),
+        q,
+    )
+    return normalize_small_caps_start(q)
+
+
+def _format_dickson_p(p_html):
+    p = _norm_dickson_text(p_html.strip())
+    if not p:
+        return ""
+    p = normalize_small_caps_start(p)
+    # Epistles style: "<em>A Servant] Argument</em> 1. ..." or "A Servant] Argument 1. ..." -> green lemma entry
+    m_lem = re.match(r"^(?P<open><em>)?(?P<lem>[^\]<]{2,95}?)\](?P<close></em>)?\s*(?P<rest>.+)$", p, re.S)
+    if m_lem and "[" not in m_lem.group("lem"):
+        lemma = normalize_small_caps_start(m_lem.group("lem").strip().rstrip(".,;:"))
+        rest = m_lem.group("rest").strip()
+        if m_lem.group("open") and not m_lem.group("close"):
+            rest = "<em>" + rest
+        rest = balance_inline_tags(rest)
+        return f"<p class='entry'>{fmt_lemma(lemma)} — {rest}</p>"
+    return f"<p>{p}</p>"
+
+
+def _iter_dickson_chapter_blocks(chap_el):
+    for ch in chap_el:
+        t = ch.tag
+        if t in ("pb", "trailer", "fw"):
+            continue
+        if t == "div":
+            dt = ch.attrib.get("type", "").lower()
+            if dt in ("section", "part", "verse", "body_of_epistle", "summary"):
+                yield from _iter_dickson_chapter_blocks(ch)
+            continue
+        if t == "head":
+            txt = re.sub(r"\s+", " ", render_tei_children(ch)).strip()
+            if txt:
+                yield ("head", txt)
+        elif t == "argument":
+            ps = ch.findall(".//p") or [ch]
+            for p in ps:
+                txt = re.sub(r"\s+", " ", render_tei_children(p)).strip()
+                if txt:
+                    yield ("arg", txt)
+        elif t in ("epigraph", "q"):
+            txt = re.sub(r"\s+", " ", render_tei_children(ch)).strip()
+            plain = re.sub(r"<[^>]+>", "", html.unescape(txt)).strip()
+            if plain:
+                yield ("q", plain, txt)
+        elif t == "p":
+            txt = re.sub(r"\s+", " ", render_tei_children(ch)).strip()
+            if txt:
+                yield ("p", txt)
+        elif t == "list":
+            for it in ch.findall(".//item"):
+                txt = re.sub(r"\s+", " ", render_tei_children(it)).strip()
+                if txt:
+                    yield ("p", txt)
+
+
+def _collect_dickson_chapter(buckets, bnum, cnum, chap_el, heading_prefix=None):
+    arg_parts = []
+    cur_v = None
+    cur_parts = []
+    prev_v = 0
+    acrostic_head = None
+
+    def flush_v():
+        nonlocal cur_v, cur_parts
+        if cur_v and cur_parts:
+            body = link_scripture_refs("".join(cur_parts))
+            if heading_prefix:
+                body = fmt_heading(heading_prefix) + body
+            buckets.setdefault((bnum, cnum, cur_v[0], cnum, cur_v[1]), []).append(body)
+        cur_v = None
+        cur_parts = []
+
+    for blk in _iter_dickson_chapter_blocks(chap_el):
+        kind = blk[0]
+        if kind == "head":
+            plain_h = re.sub(r"<[^>]+>", "", html.unescape(blk[1])).strip()
+            # Keep Psalm 119 Hebrew acrostics (ALEPH., BETH., ...) and meaningful subheads
+            if re.fullmatch(r"(?:CHAP(?:TER)?|PSAL(?:M)?)\.?\s*[0-9IVXLCDM]+\.?.*", plain_h, re.I):
+                continue
+            if len(plain_h) <= 45 and plain_h.rstrip(".").isalpha() and plain_h.isupper():
+                acrostic_head = fmt_heading(plain_h.rstrip("."))
+            elif cur_v is None and len(plain_h) > 12 and not plain_h.upper().startswith(("A BRIEF EXPLIC", "THE EPISTLE")):
+                arg_parts.append(fmt_heading(_norm_dickson_text(plain_h)))
+        elif kind == "arg":
+            arg_parts.append(_format_dickson_p(blk[1]))
+        elif kind == "q":
+            _, plain, q_html = blk
+            vr = _parse_dickson_q_verses(plain, prev_v)
+            q_clean = _format_dickson_q(q_html)
+            if vr:
+                flush_v()
+                cur_v = vr
+                prev_v = vr[1]
+                if acrostic_head:
+                    cur_parts.append(acrostic_head)
+                    acrostic_head = None
+                cur_parts.append(f"<div class='verse-text'>{q_clean}</div>")
+            else:
+                target = cur_parts if cur_v else arg_parts
+                target.append(f"<div class='verse-text'>{q_clean}</div>")
+        elif kind == "p":
+            fp = _format_dickson_p(blk[1])
+            if not fp:
+                continue
+            if cur_v:
+                cur_parts.append(fp)
+            else:
+                arg_parts.append(fp)
+
+    flush_v()
+    if arg_parts:
+        label = "Psalm Argument" if bnum == 230 else "Chapter Argument"
+        if heading_prefix:
+            label = f"{heading_prefix} — {label}"
+        arg_html = link_scripture_refs(fmt_heading(label) + "".join(arg_parts))
+        buckets.setdefault((bnum, cnum, 0, cnum, 0), []).append(arg_html)
+
+
+def build_dickson():
+    """Build David Dickson's Complete Commentaries (Psalms, Matthew, All 21 NT Epistles) from EEBO-TCP CC0 XML."""
+    buckets = OrderedDict()
+
+    # 1. Psalms (all 150 across 3 volumes: A35941, A35945, A35943)
+    for tid in ("A35941", "A35945", "A35943"):
+        root = fetch_eebo_xml(tid)
+        if tid == "A35941":
+            # General preface to the Book of Psalms (direct <p> children of <div type="text">)
+            text_div = next((d for d in root.iter("div") if d.attrib.get("type") == "text"), None)
+            if text_div is not None:
+                intro_ps = [_format_dickson_p(re.sub(r"\s+", " ", render_tei_children(c)).strip())
+                            for c in text_div if c.tag == "p"]
+                intro_ps = [p for p in intro_ps if p]
+                if intro_ps:
+                    buckets.setdefault((230, 0, 0, 0, 0), []).append(
+                        link_scripture_refs(fmt_heading("Preface to the Book of Psalms") + "".join(intro_ps))
+                    )
+        for d in root.iter("div"):
+            if d.attrib.get("type", "").lower() == "psalm":
+                cnum = int(d.attrib["n"])
+                _collect_dickson_chapter(buckets, 230, cnum, d)
+
+    # 2. Matthew (all 28 chapters in A35949; use sequential index because 1651 printer misprinted ch 26 as VI)
+    r_mat = fetch_eebo_xml("A35949")
+    mat_intro_div = next((d for d in r_mat.iter("div") if d.attrib.get("type") == "part"), None)
+    if mat_intro_div is not None:
+        intro_ps = [_format_dickson_p(re.sub(r"\s+", " ", render_tei_children(c)).strip())
+                    for c in mat_intro_div if c.tag == "p"]
+        intro_ps = [p for p in intro_ps if p]
+        if intro_ps:
+            buckets.setdefault((470, 0, 0, 0, 0), []).append(
+                link_scripture_refs(fmt_heading("Argument of the Gospel of Matthew") + "".join(intro_ps))
+            )
+    mat_chs = [d for d in r_mat.iter("div") if d.attrib.get("type") == "chapter"]
+    assert len(mat_chs) == 28, f"Expected 28 Matthew chapters in A35949, got {len(mat_chs)}"
+    for cnum, cel in enumerate(mat_chs, 1):
+        _collect_dickson_chapter(buckets, 470, cnum, cel)
+
+    # 3. All 21 NT Epistles in A35951 (Rom-Jude; Hebrews appears twice: Analytical Exposition + Observations)
+    epistle_specs = [
+        (520, None), (530, None), (540, None), (550, None), (560, None),
+        (570, None), (580, None), (590, None), (600, None), (610, None),
+        (620, None), (630, None), (640, None),
+        (650, "Analytical Exposition"), (650, "Observations"),
+        (660, None), (670, None), (680, None), (690, None), (700, None),
+        (710, None), (720, None),
+    ]
+    r_ep = fetch_eebo_xml("A35951")
+    lets = [d for d in r_ep.iter("div") if d.attrib.get("type") == "letter"]
+    assert len(lets) == len(epistle_specs), f"Expected {len(epistle_specs)} letters in A35951, got {len(lets)}"
+    for (bnum, hprefix), lel in zip(epistle_specs, lets):
+        chs = [d for d in lel.iter("div") if d.attrib.get("type") == "chapter"]
+        if not chs:
+            _collect_dickson_chapter(buckets, bnum, 1, lel, heading_prefix=hprefix)
+        else:
+            # Capture pre-chapter book contents/argument
+            intro_ps = []
+            for ch in lel:
+                if ch.tag == "div" and ch.attrib.get("type") == "chapter":
+                    break
+                if ch.tag == "argument":
+                    for p in ch.findall(".//p") or [ch]:
+                        fp = _format_dickson_p(re.sub(r"\s+", " ", render_tei_children(p)).strip())
+                        if fp:
+                            intro_ps.append(fp)
+                elif ch.tag == "p":
+                    fp = _format_dickson_p(re.sub(r"\s+", " ", render_tei_children(ch)).strip())
+                    if fp:
+                        intro_ps.append(fp)
+            if intro_ps:
+                title = f"{hprefix} — Argument of the Epistle" if hprefix else "Argument of the Epistle"
+                buckets.setdefault((bnum, 0, 0, 0, 0), []).append(
+                    link_scripture_refs(fmt_heading(title) + "".join(intro_ps))
+                )
+            for cnum, cel in enumerate(chs, 1):
+                _collect_dickson_chapter(buckets, bnum, cnum, cel, heading_prefix=hprefix)
+
+    rows = []
+    for (b, c1, v1, c2, v2), chunks in buckets.items():
+        dedup = list(dict.fromkeys(chunks))
+        body_html = "<hr>".join(dedup)
+        is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
+        rows.append((b, c1, v1, c2, v2, is_prec, body_html))
+
+    expanded_rows, fragments = expand_ranges_with_fragments(rows)
+    return write_module(
+        abbr="Dickson-c",
+        description="David Dickson — Complete Commentaries (Psalms, Matthew & Epistles)",
+        detailed_info=(
+            "<h2>Complete Commentaries (Psalms, Matthew &amp; All 21 NT Epistles)</h2>"
+            "<p><b>David Dickson</b> (1583–1663), Scottish Covenanter divine, Professor of "
+            "Divinity at Glasgow and Edinburgh, and architect of the 1650s Scottish commentary series.</p>"
+            "<p>Covers 23 biblical books: all 150 Psalms (3 vols, 1653–1655), Matthew (1651), "
+            "and all 21 New Testament Epistles from Romans to Jude (1659, including both the "
+            "Analytical Exposition and full Observations on Hebrews).</p>"
+            "<p>Public domain (CC0). Built directly from EEBO-TCP TEI P5 XML "
+            "(https://github.com/textcreationpartnership: A35941, A35945, A35943, A35949, A35951) "
+            "with modernized long-s/hyphenation, styled lemma headers, and tappable Scripture cross-references.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1651–1659). Built from CC0 EEBO-TCP TEI P5 XML "
+            "(https://github.com/textcreationpartnership: A35941, A35945, A35943, A35949, A35951)."
+        ),
+        rows=expanded_rows,
+        fragments=fragments,
+    )
+
+
+def format_scott_html(raw_html):
+    """Format Thomas Scott's Psalms notes with green verse lemmas, red headings, and clean spacing."""
+    cleaned = clean_html(raw_html)
+    if not cleaned:
+        return ""
+    paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
+    if not paras:
+        paras = [cleaned]
+    out = []
+    seen_notes = False
+    for p in paras:
+        # Collapse line-break OCR artifacts & fix spacing around punctuation
+        p = re.sub(r"<br\s*/?>", " ", p)
+        p = re.sub(r"\s+", " ", p).strip()
+        plain = re.sub(r"<[^>]+>", "", p).strip()
+        if not plain or plain in (".", ",", ":", ";"):
+            if seen_notes and out and not out[-1].startswith("<h4>"):
+                out.append(f"<hr>{fmt_heading('Practical Observations')}")
+                seen_notes = False
+            continue
+        if re.fullmatch(r"NOTES\.?", plain, re.I):
+            continue
+        if re.fullmatch(r"PRACTICAL OBSERVATIONS\.?", plain, re.I):
+            out.append(f"<hr>{fmt_heading('Practical Observations')}")
+            seen_notes = False
+            continue
+        # Strip leading redundant "Psalms 1:1-6. " header before "V. 1-3." or "Title."
+        p = re.sub(r"^Psalms?\s+\d+:\d+(?:\s*[-–—]\s*\d+)?\.?\s*", "", p)
+        # Normalize OCR "V. 1- 3." / "V.I." / "Title." leading verse markers
+        m_v = re.match(
+            r"^(?P<lem>(?:V(?:ers?)?\.?\s*[0-9I]+(?:\s*[-–—,]\s*\d+)*|Title)\.?)\s+(?P<rest>.+)$",
+            p,
+            re.S,
+        )
+        if m_v:
+            lem = re.sub(r"\s*-\s*", "–", m_v.group("lem").replace("V.I.", "V. 1.").strip())
+            out.append(f"<p class='entry'>{fmt_lemma(lem)} {m_v.group('rest').strip()}</p>")
+            seen_notes = True
+            continue
+        out.append(f"<p>{p}</p>")
+    return link_scripture_refs("".join(out))
+
+
+def build_scott_psalms():
+    """Build Thomas Scott's Explanatory Notes on the Psalms (1788) from SermonIndex PD archive."""
+    rows = []
+    for b, c1, _v1, _c2, _v2, txt in load_si_rows("TSCOTT"):
+        formatted = format_scott_html(txt)
+        if not formatted:
+            continue
+        rows.append((b, c1, 0, c1, 0, 1, formatted))
+    return write_module(
+        abbr="ScottPs-c",
+        description="Thomas Scott — Explanatory Notes on the Psalms (1788)",
+        detailed_info=(
+            "<h2>Explanatory Notes and Practical Observations on the Psalms (1788–1792)</h2>"
+            "<p><b>Thomas Scott</b> (1747–1821), Reformed Anglican rector of Aston Sandford "
+            "and successor to John Newton at Olney.</p>"
+            "<p>Detailed verse-by-verse notes and Practical Observations covering 149 Psalms "
+            "(Psalm 59 absent in upstream digitization), formatted with styled verse lemmas, "
+            "section dividers, and tappable Scripture cross-references. Public domain.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1788–1792). Built from SermonIndex public-domain archive "
+            "(https://www.sermonindex.net/commentary/tscott/)."
+        ),
+        rows=rows,
+    )
+
+
+# Explicit chapter-to-Bible mapping for Christopher Ness's thematic volumes (Vol 1 & Vol 4 Part 1)
+_NESS_VOL1_TARGETS = {
+    1: [(10, 1)], 2: [(10, 2)], 4: [(10, 2)], 5: [(10, 2)], 6: [(10, 3)],
+    7: [(10, 4)], 8: [(10, 5)], 9: [(10, 6)], 10: [(10, 12)], 11: [(10, 24)],
+    12: [(10, 25)], 13: [(10, 37)], 14: [(10, 39)], 15: [(10, 45)],
+    16: [(20, 1)], 17: [(20, 12)], 18: [(20, 15)], 19: [(40, 14)], 20: [(50, 34)],
+}
+_NESS_VOL4_P1_TARGETS = [
+    (500, 1), (500, 1), (470, 1), (490, 2), (490, 2), (470, 11), (490, 3), (500, 2),
+    (480, 1), (470, 11), (500, 3), (500, 4), (470, 12), (470, 5), (480, 7), (470, 13),
+    (470, 13), (470, 8), (470, 9), (470, 9), (480, 6), (470, 14), (470, 10), (470, 16),
+    (470, 17), (480, 9), (500, 10), (500, 11), (470, 25), (470, 26), (470, 27), (470, 27),
+    (470, 27), (470, 27), (470, 27), (470, 28), (470, 28), (490, 24), (500, 20), (500, 21),
+]
+_NESS_HEAD_BOOK_RE = re.compile(
+    r"\b(?P<book>1\s*Sam(?:uel)?|2\s*Sam(?:uel)?|1\s*Kin(?:gs)?|2\s*Kin(?:gs)?|"
+    r"2\s*Chron(?:icles)?|Joshua|Judges|Ruth|Jonah|Nahum|Daniel|Dan|Ezra|Esther|"
+    r"Nehemiah|Isa(?:iah)?|Haggai|Zechariah|Luke)\b\.?\s*"
+    r"(?:CHAP(?:TER)?\.?\s*(?:the\s+first\b|(?P<ch>[0-9IVXLCDM]+(?:\s*(?:,|and|[-–—])\s*[0-9IVXLCDM]+)*)))?",
+    re.I,
+)
+_NESS_BOOK_MAP = {
+    "joshua": 60, "judges": 70, "ruth": 80,
+    "1 sam": 90, "1 samuel": 90, "2 sam": 100, "2 samuel": 100,
+    "1 kin": 110, "1 kings": 110, "2 kin": 120, "2 kings": 120,
+    "2 chron": 140, "2 chronicles": 140, "ezra": 150, "nehemiah": 160,
+    "esther": 190, "isa": 290, "isaiah": 290, "dan": 340, "daniel": 340,
+    "jonah": 390, "nahum": 410, "haggai": 440, "zechariah": 450, "luke": 490,
+}
+
+
+def _parse_ness_head_targets(head_plain, default_book=None, n_attr=""):
+    """Extract all (book_num, chapter_num) targets named in a Ness chapter heading."""
+    targets = []
+    for m in _NESS_HEAD_BOOK_RE.finditer(head_plain):
+        bkey = re.sub(r"\s+", " ", m.group("book").lower().strip())
+        bnum = _NESS_BOOK_MAP.get(bkey)
+        if not bnum:
+            continue
+        ch_str = m.group("ch")
+        if ch_str:
+            for tok in re.findall(r"[0-9]+|[IVXLCDM]+", ch_str, re.I):
+                c = parse_roman_or_int(tok)
+                if 1 <= c <= MAX_CHAPS[bnum] and (bnum, c) not in targets:
+                    targets.append((bnum, c))
+        elif "the first" in m.group(0).lower():
+            if (bnum, 1) not in targets:
+                targets.append((bnum, 1))
+        elif (bnum, 1) not in targets:
+            targets.append((bnum, 1))
+    if targets:
+        return targets
+    if default_book:
+        # Handle multi-chapter n_attr like '14-19' or Roman lists like 'CHAP. XI, XII.'
+        m_rng = re.fullmatch(r"(\d+)\s*-\s*(\d+)", n_attr.strip())
+        if m_rng:
+            c1, c2 = int(m_rng.group(1)), int(m_rng.group(2))
+            return [(default_book, c) for c in range(c1, min(c2, MAX_CHAPS[default_book]) + 1)]
+        m_ch = re.search(r"CHAP(?:TER)?\.?\s*([0-9IVXLCDM]+(?:\s*,\s*[0-9IVXLCDM]+)*)", head_plain, re.I)
+        if m_ch:
+            out = []
+            for tok in re.findall(r"[0-9]+|[IVXLCDM]+", m_ch.group(1), re.I):
+                c = parse_roman_or_int(tok)
+                if 1 <= c <= MAX_CHAPS[default_book] and (default_book, c) not in out:
+                    out.append((default_book, c))
+            if out:
+                return out
+        if n_attr.strip().isdigit():
+            c = int(n_attr.strip())
+            if 1 <= c <= MAX_CHAPS[default_book]:
+                return [(default_book, c)]
+    return []
+
+
+def _render_ness_div(div_el):
+    """Render a Christopher Ness chapter/appendix TEI div to clean MyBible HTML."""
+    parts = []
+    for ch in div_el:
+        t = ch.tag
+        if t in ("pb", "trailer", "fw"):
+            continue
+        if t == "head":
+            ht = _norm_dickson_text(re.sub(r"\s+", " ", render_tei_children(ch)).strip())
+            if ht:
+                parts.append(fmt_heading(ht))
+        elif t == "div":
+            sub = _render_ness_div(ch)
+            if sub:
+                parts.append(sub)
+        elif t == "argument":
+            for p in ch.findall(".//p") or [ch]:
+                pt = _norm_dickson_text(re.sub(r"\s+", " ", render_tei_children(p)).strip())
+                if pt:
+                    parts.append(f"<div class='verse-text'>{normalize_small_caps_start(pt)}</div>")
+        elif t in ("q", "epigraph"):
+            qt = _norm_dickson_text(re.sub(r"\s+", " ", render_tei_children(ch)).strip())
+            if qt:
+                parts.append(f"<div class='verse-text'>{normalize_small_caps_start(qt)}</div>")
+        elif t == "p":
+            pt = _norm_dickson_text(re.sub(r"\s+", " ", render_tei_children(ch)).strip())
+            if pt:
+                parts.append(f"<p>{normalize_small_caps_start(pt)}</p>")
+        elif t == "list":
+            for it in ch.findall(".//item"):
+                pt = _norm_dickson_text(re.sub(r"\s+", " ", render_tei_children(it)).strip())
+                if pt:
+                    parts.append(f"<p>{normalize_small_caps_start(pt)}</p>")
+    return link_scripture_refs("".join(parts))
+
+
+def build_ness():
+    """Build Christopher Ness's History & Mystery of the OT & NT (1696) from EEBO-TCP CC0 XML (A52807)."""
+    root = fetch_eebo_xml("A52807")
+    buckets = OrderedDict()  # (bnum, cnum) -> list of HTML chunks
+    fragments = OrderedDict()
+
+    def add_target_html(targets, html_chunk, frag_key=None):
+        if not html_chunk or not targets:
+            return
+        if len(targets) > 1 and frag_key:
+            fid = f"n_{frag_key}"
+            fragments[fid] = html_chunk
+            inc = f"<!-- INCLUDE({fid}) TEXTUAL(true) -->"
+            for b, c in targets:
+                buckets.setdefault((b, c), []).append(inc)
+        else:
+            for b, c in targets:
+                buckets.setdefault((b, c), []).append(html_chunk)
+
+    frag_seq = 0
+
+    def next_fkey():
+        nonlocal frag_seq
+        frag_seq += 1
+        return str(frag_seq)
+
+    # Vol 1: Creation to Moses (19 chapters)
+    v1 = next(d for d in root.iter("div") if d.attrib.get("type") == "volume" and d.attrib.get("n") == "1")
+    for c_el in (d for d in v1.iter("div") if d.attrib.get("type") == "chapter"):
+        cn = int(c_el.attrib["n"]) if c_el.attrib.get("n", "").isdigit() else 0
+        tgs = _NESS_VOL1_TARGETS.get(cn)
+        if tgs:
+            add_target_html(tgs, _render_ness_div(c_el))
+
+    # Vol 2: Joshua, Judges, Ruth, 1 Samuel, 2 Samuel 1-11
+    v2 = next(d for d in root.iter("div") if d.attrib.get("type") == "volume" and d.attrib.get("n") == "2")
+    for ch in v2:
+        if ch.tag != "div":
+            continue
+        dt = ch.attrib.get("type", "")
+        if dt == "chapter":
+            hd = " ".join("".join(ch.find("head").itertext()).replace("ſ", "s").split()) if ch.find("head") is not None else ""
+            tgs = _parse_ness_head_targets(hd, default_book=60, n_attr=ch.attrib.get("n", ""))
+            add_target_html(tgs, _render_ness_div(ch), next_fkey())
+        elif dt in (
+            "commentary_on_the_book_of_Judges", "commentary_on_the_book_of_Ruth",
+            "commentary_on_n1_Samuel", "commentary_on_n2_Samuel",
+        ):
+            def_b = {
+                "commentary_on_the_book_of_Judges": 70,
+                "commentary_on_the_book_of_Ruth": 80,
+                "commentary_on_n1_Samuel": 90,
+                "commentary_on_n2_Samuel": 100,
+            }[dt]
+            for c_el in (d for d in ch.iter("div") if d.attrib.get("type") == "chapter"):
+                hd = " ".join("".join(c_el.find("head").itertext()).replace("ſ", "s").split()) if c_el.find("head") is not None else ""
+                tgs = _parse_ness_head_targets(hd, default_book=def_b, n_attr=c_el.attrib.get("n", ""))
+                add_target_html(tgs, _render_ness_div(c_el), next_fkey())
+
+    # Vol 3: 2 Sam 12-24, 1-2 Kings, Appendix (Jonah, Nahum, 2 Chron, Daniel, Esther, Ezra, Nehemiah)
+    v3 = next(d for d in root.iter("div") if d.attrib.get("type") == "volume" and d.attrib.get("n") == "3")
+    for sub_type, def_b in (
+        ("continuation_of_commentary_on_n2_Samuel", 100),
+        ("commentary_on_n1_and_2_Kings", 110),
+        ("appendix", None),
+    ):
+        sub_div = next((d for d in v3.iter("div") if d.attrib.get("type") == sub_type), None)
+        if sub_div is None:
+            continue
+        for c_el in (d for d in sub_div.iter("div") if d.attrib.get("type") == "chapter"):
+            hd = " ".join("".join(c_el.find("head").itertext()).replace("ſ", "s").split()) if c_el.find("head") is not None else ""
+            if "apocrypha" in hd.lower() and "luke" not in hd.lower():
+                continue
+            if "conclusion of daniel" in hd.lower() or "conelusion of daniel" in hd.lower():
+                tgs = [(340, 12)]
+            else:
+                tgs = _parse_ness_head_targets(hd, default_book=def_b, n_attr=c_el.attrib.get("n", ""))
+            add_target_html(tgs, _render_ness_div(c_el), next_fkey())
+
+    # Ezekiel's Temple & City Appendix (between Vol 3 & Vol 4)
+    for app in root.iter("div"):
+        if app.attrib.get("type") == "appendix" and app.find("head") is not None:
+            hd = " ".join("".join(app.find("head").itertext()).replace("ſ", "s").split())
+            if "ezekiel" in hd.lower():
+                add_target_html([(330, 40)], _render_ness_div(app))
+
+    # Vol 4 Part 1: Life of Christ (40 chronological chapters mapped across the Gospels)
+    p1 = next(d for d in root.iter("div") if d.attrib.get("type") == "part" and d.attrib.get("n") == "1")
+    p1_chs = [d for d in p1.iter("div") if d.attrib.get("type") == "chapter"]
+    for idx, c_el in enumerate(p1_chs):
+        if idx < len(_NESS_VOL4_P1_TARGETS):
+            add_target_html([_NESS_VOL4_P1_TARGETS[idx]], _render_ness_div(c_el))
+
+    # Vol 4 Part 2: Acts 1-28 + Apostolic Epistles & Revelation
+    p2 = next(d for d in root.iter("div") if d.attrib.get("type") == "part" and d.attrib.get("n") == "2")
+    p2_chs = [d for d in p2.iter("div") if d.attrib.get("type") == "chapter"]
+    for idx, c_el in enumerate(p2_chs, 1):
+        if 1 <= idx <= 28:
+            tgs = [(510, idx)]
+        elif idx == 29:
+            tgs = [(520, 1)]
+        else:
+            tgs = [(730, 1)]
+        add_target_html(tgs, _render_ness_div(c_el))
+
+    rows = []
+    for (b, c), chunks in buckets.items():
+        # If multiple chunks exist for same (b, c), inline any fragment references so MyBible INCLUDE stays pure
+        resolved = []
+        for ch in chunks:
+            m_inc = re.match(r"^<!-- INCLUDE\(([^)]+)\) TEXTUAL\(true\) -->$", ch)
+            if m_inc and len(chunks) > 1:
+                resolved.append(fragments[m_inc.group(1)])
+            else:
+                resolved.append(ch)
+        dedup = list(dict.fromkeys(resolved))
+        body = dedup[0] if len(dedup) == 1 else "<hr>".join(dedup)
+        rows.append((b, c, 0, c, 0, 1, body))
+
+    # Drop any fragments that were inlined and are no longer referenced
+    used_fids = {
+        m.group(1)
+        for r in rows
+        for m in [re.match(r"^<!-- INCLUDE\(([^)]+)\) TEXTUAL\(true\) -->$", r[6])]
+        if m
+    }
+    fragments = OrderedDict((k, v) for k, v in fragments.items() if k in used_fids)
+
+    return write_module(
+        abbr="Ness-c",
+        description="Christopher Ness — History & Mystery of the OT & NT (1696)",
+        detailed_info=(
+            "<h2>A Compleat History and Mystery of the Old and New Testament (4 Vols, 1696)</h2>"
+            "<p><b>Christopher Ness</b> (1621–1705), English Puritan Nonconformist minister "
+            "and author of <i>An Antidote Against Arminianism</i>.</p>"
+            "<p>Four-volume typological, historical, and practical Puritan commentary spanning "
+            "Genesis through Revelation (284 chapters across 27+ biblical books, including complete "
+            "chapter-by-chapter exposition of Joshua–Nehemiah, Esther, Jonah, the Life of Christ, "
+            "and Acts 1–28).</p>"
+            "<p>Public domain (CC0). Built directly from EEBO-TCP TEI P5 XML "
+            "(https://github.com/textcreationpartnership/A52807) with normalized long-s/hyphenation "
+            "and tappable Scripture cross-references.</p>"
+        ),
+        origin=(
+            f"{UPDATE_DATE} Public domain (1696). Built from CC0 EEBO-TCP TEI P5 XML "
+            "(https://github.com/textcreationpartnership/A52807)."
+        ),
+        rows=rows,
+        fragments=fragments,
+    )
+
+
 class TagBalanceChecker(HTMLParser):
     VOID = {"br", "hr", "img", "input", "meta", "link"}
 
@@ -2216,6 +2880,7 @@ def check_balanced_html(html_str):
 
 
 import build_kjv
+import build_strongs
 
 
 def verify_bible_module(mod, zip_path):
@@ -2303,7 +2968,7 @@ def verify_bible_module(mod, zip_path):
 
 
 def verify_dictionary_module(mod, zip_path):
-    """Verify MyBible Dictionary module against spec."""
+    """Verify MyBible Dictionary / Strong's Lexicon module against spec."""
     with zipfile.ZipFile(zip_path) as zf:
         names = zf.namelist()
         assert len(names) == 1 and names[0].endswith(".dictionary.SQLite3"), names
@@ -2311,14 +2976,34 @@ def verify_dictionary_module(mod, zip_path):
         open(tmp_d, "wb").write(zf.read(names[0]))
     con = sqlite3.connect(tmp_d)
     info = dict(con.execute("SELECT name, value FROM info").fetchall())
-    assert info["language"] == "en" and info["type"] == "explanatory"
+    assert info["language"] == "en" and info["type"] in ("explanatory", "strong lexicon")
     idx = con.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='dictionary_topic'").fetchone()
     assert idx is not None, f"Missing dictionary_topic index in {mod['file_name']}"
     cnt = con.execute("SELECT COUNT(*) FROM dictionary").fetchone()[0]
-    assert cnt >= 400, f"Expected >=400 dictionary entries, got {cnt}"
+    if info["type"] == "strong lexicon":
+        assert cnt == 14298, f"Expected 14298 Strong's entries (8674 H + 5624 G), got {cnt}"
+        assert info.get("is_strong") == "true"
+        cog_cnt = con.execute("SELECT COUNT(*) FROM cognate_strong_numbers").fetchone()[0]
+        syn_cnt = con.execute("SELECT COUNT(*) FROM synonymous_strong_numbers").fetchone()[0]
+        morph_cnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
+        assert cog_cnt > 3000 and syn_cnt >= 250 and morph_cnt > 1000, (cog_cnt, syn_cnt, morph_cnt)
+        # Spot check canonical H/G entries & homograph disambiguation
+        h2617 = con.execute("SELECT definition, short_definition FROM dictionary WHERE topic='H2617'").fetchone()
+        assert h2617 and "H2617A" in h2617[0] and "H2617B" in h2617[0] and "Unabridged BDB" in h2617[0] and "href='B:" in h2617[0], "Missing H2617 homograph/BDB"
+        g1344 = con.execute("SELECT definition, short_definition FROM dictionary WHERE topic='G1344'").fetchone()
+        assert g1344 and "href='B:" in g1344[0] and "KJV (" in g1344[0], "Missing G1344 links/KJV count"
+    else:
+        assert cnt >= 400, f"Expected >=400 dictionary entries, got {cnt}"
     for topic, defn in con.execute("SELECT topic, definition FROM dictionary"):
-        assert not check_balanced_html(defn), f"Unbalanced dictionary HTML for topic {topic}"
-    print(f"  Verified {mod['file_name']}: {cnt} dictionary topics, 0 unbalanced tags")
+        errs = check_balanced_html(defn)
+        assert not errs, f"Unbalanced dictionary HTML for topic {topic}: {errs[:3]}"
+    if info["type"] == "strong lexicon":
+        print(
+            f"  Verified {mod['file_name']}: {cnt} topics, {cog_cnt} cognate links, "
+            f"{syn_cnt} synonym links, {morph_cnt} morph rules, 0 unbalanced tags"
+        )
+    else:
+        print(f"  Verified {mod['file_name']}: {cnt} dictionary topics, 0 unbalanced tags")
     con.close()
     os.remove(tmp_d)
 
@@ -2444,6 +3129,36 @@ def verify_all(registry):
         if mod["file_name"] == "Hall.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
             assert books_cnt >= 64, f"Expected >=64 books in Hall, got {books_cnt}"
+        if mod["file_name"] == "Dickson-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt == 23, f"Expected 23 books in Dickson, got {books_cnt}"
+            ps_chaps = con.execute(
+                "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries "
+                "WHERE book_number=230 AND chapter_number_from > 0 AND verse_number_from > 0"
+            ).fetchone()[0]
+            assert ps_chaps == 150, f"Expected 150 Psalms in Dickson, got {ps_chaps}"
+            mat_chaps = con.execute(
+                "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries "
+                "WHERE book_number=470 AND chapter_number_from > 0 AND verse_number_from > 0"
+            ).fetchone()[0]
+            assert mat_chaps == 28, f"Expected 28 Matthew chapters in Dickson, got {mat_chaps}"
+            ep_chaps = con.execute(
+                "SELECT COUNT(DISTINCT book_number || ':' || chapter_number_from) FROM commentaries "
+                "WHERE book_number BETWEEN 520 AND 720 AND chapter_number_from > 0 AND verse_number_from > 0"
+            ).fetchone()[0]
+            assert ep_chaps == 121, f"Expected all 121 NT Epistle chapters in Dickson, got {ep_chaps}"
+        if mod["file_name"] == "ScottPs-c.commentaries.zip":
+            ps_chaps = con.execute(
+                "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries WHERE book_number=230"
+            ).fetchone()[0]
+            assert ps_chaps == 149, f"Expected 149 Psalms in ScottPs, got {ps_chaps}"
+        if mod["file_name"] == "Ness-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt >= 25, f"Expected >=25 books in Ness, got {books_cnt}"
+            acts_chaps = con.execute(
+                "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries WHERE book_number=510"
+            ).fetchone()[0]
+            assert acts_chaps == 28, f"Expected 28 Acts chapters in Ness, got {acts_chaps}"
         con.close()
         os.remove(tmp_db)
     print("ALL VERIFICATION CHECKS PASSED!")
@@ -2458,9 +3173,13 @@ def main():
     dict_mod = build_kjv.build_kjv_dictionary(
         MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, DEFAULT_HTML_STYLE
     )
+    strong_mod = build_strongs.build_strongs_plus(
+        MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE, link_scripture_refs, balance_inline_tags
+    )
     modules = [
         kjv_mod,
         dict_mod,
+        strong_mod,
         build_calvin_ccel(),
         henry_mod,
         build_poole(),
@@ -2473,6 +3192,9 @@ def main():
         build_dutch_1657(),
         build_diodati(),
         build_brown_sib(),
+        build_dickson(),
+        build_ness(),
+        build_scott_psalms(),
     ]
     registry = {
         "url": f"{BASE_RAW}/reformed.registry.json",

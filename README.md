@@ -19,6 +19,7 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 |---|---|---|---|---|
 | `KJV` | Bible | **King James Version — Pure Cambridge Edition (PCE)** with per-word Strong's (OT & NT), English-decoded Hebrew (`TH8xxx`) & Greek (Robinson) morphology, Words of Christ in Red, translator italics, 66 book introductions, 3,365 section subheadings + Psalm titles & Psalm 119 Hebrew acrostics, paragraphs, 6,959 original KJV marginal notes (`[1]`), **4,800+ archaic & verse-specific shifted-meaning word definitions (`[a]`)**, and 14 Epistle colophons (`[*]`) | 4.2 MB | Public domain ([CrossWire KJV2006](https://www.crosswire.org/~dmsmith/kjv2006/), Matthew Henry) |
 | `KJVWords` | Dictionary | **KJV Archaic & Obsolete Word Glossary** — 400+ obsolete and shifted-meaning KJV words with tappable Scripture example links (double-tap any word in MyBible to look up) | 30 KB | Public domain / CC0 |
+| `StrongPlus` | Strong's Lexicon | **Enhanced Strong's Hebrew & Greek Lexicon** — all 14,298 OT & NT entries (`H1`–`H8674`, `G1`–`G5624`): Tyndale House STEPBible glosses with 1,392 disambiguated Hebrew homographs, **full Unabridged BDB (1906)** on 8,612 OT entries, Abbott-Smith/LSJ Greek with Septuagint Hebrew equivalents, **247,000+ tappable `B:` verse & 27,000+ `S:` Strong's links**, exact KJV rendering counts, native Cognate (16,696 links) & NT Synonym (302 links) tables, and 1,230 OT/NT morphology rules | 8.4 MB | CC BY 4.0 / PD ([STEPBible](https://github.com/STEPBible/STEPBible-Data), Unabridged BDB, OpenScriptures, Abbott-Smith) |
 
 ## Included Commentaries
 
@@ -36,6 +37,9 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 | `Dutch-c` | **1657 Dutch Annotations (Synod of Dort)** — Theodore Haak English translation of the 1637 *Kanttekeningen* | 66 books | 32,429 | Underlying 1657 text public domain; USFM transcription © 2009–2021 Teus Benschop ([GFDL 1.2+](https://github.com/teusbenschop/The-Dutch-Annotations-upon-the-Whole-Bible-1657)) |
 | `Diodati-c` | **Giovanni Diodati** — *Pious and Learned Annotations upon the Holy Bible* (1643) | 66 books | 15,646 | Public domain |
 | `BrownSIB-c` | **John Brown of Haddington** — *The Self-Interpreting Bible* (1778) | 66 books | 4,740 | Public domain |
+| `Dickson-c` | **David Dickson** — *Complete Commentaries* (Psalms, Matthew & All 21 NT Epistles, 1651–1659) | 23 books (150 Ps, Matt, Rom–Jude) | 6,533 | Public domain / CC0 ([EEBO-TCP](https://github.com/textcreationpartnership)) |
+| `Ness-c` | **Christopher Ness** — *A Compleat History and Mystery of the Old and New Testament* (4 vols, 1696) | 29 books (Gen–Rev, 271 ch) | 271 | Public domain / CC0 ([EEBO-TCP A52807](https://github.com/textcreationpartnership/A52807)) |
+| `ScottPs-c` | **Thomas Scott** — *Explanatory Notes on the Psalms* (1788–1792) | Psalms (149 ch) | 149 | Public domain |
 
 ## Rebuilding
 

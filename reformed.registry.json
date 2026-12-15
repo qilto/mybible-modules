@@ -20,6 +20,14 @@
       "update_info": "(2026-12-13) Initial release (585 KJV archaic & shifted-meaning word definitions with tappable verse links)"
     },
     {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/StrongPlus.dictionary.zip",
+      "file_name": "StrongPlus.dictionary.zip",
+      "language_code": "en",
+      "description": "Enhanced Strong's Hebrew & Greek Lexicon (BDB, Abbott-Smith & KJV)",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Initial release (14,298 OT+NT entries: STEPBible homographs + full Unabridged BDB, Abbott-Smith/LSJ + LXX Hebrew, exact KJV counts, cognates, synonyms & morphology)"
+    },
+    {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Calvin.commentaries.zip",
       "file_name": "Calvin.commentaries.zip",
       "language_code": "en",
@@ -112,6 +120,30 @@
       "file_name": "BrownSIB-c.commentaries.zip",
       "language_code": "en",
       "description": "John Brown of Haddington — The Self-Interpreting Bible",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Dickson-c.commentaries.zip",
+      "file_name": "Dickson-c.commentaries.zip",
+      "language_code": "en",
+      "description": "David Dickson — Complete Commentaries (Psalms, Matthew & Epistles)",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Ness-c.commentaries.zip",
+      "file_name": "Ness-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Christopher Ness — History & Mystery of the OT & NT (1696)",
+      "update_date": "2026-12-13",
+      "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/ScottPs-c.commentaries.zip",
+      "file_name": "ScottPs-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Thomas Scott — Explanatory Notes on the Psalms (1788)",
       "update_date": "2026-12-13",
       "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
     }
