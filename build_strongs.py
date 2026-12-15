@@ -8,7 +8,9 @@ NT synonyms, and exact KJV rendering frequencies computed from modules/KJV.zip.
 """
 
 from collections import Counter, OrderedDict
+import concurrent.futures
 import html
+import json
 import os
 import re
 import sqlite3
@@ -28,10 +30,8 @@ TBESG_URL = (
 HEBREW_STRONG_URL = "https://raw.githubusercontent.com/openscriptures/HebrewLexicon/master/HebrewStrong.xml"
 GREEK_STRONG_URL = "https://raw.githubusercontent.com/morphgnt/strongs-dictionary-xml/master/strongsgreek.xml"
 ABBOTT_SMITH_URL = "https://raw.githubusercontent.com/translatable-exegetical-tools/Abbott-Smith/master/abbott-smith.tei.xml"
-UNABRIDGED_BDB_URL = (
-    "https://raw.githubusercontent.com/eliranwong/unabridged-BDB-Hebrew-lexicon/master/"
-    "unabridged-BDB-Hebrew-lexicon.csv.zip"
-)
+AQUIFER_BDB_BASE = "https://raw.githubusercontent.com/BibleAquifer/BDBHebrewLexicon/main/eng/json"
+AQUIFER_BDB_FILES = [f"{i:03d}.content.json" for i in range(23)]
 
 # Standard 1..66 canonical book index -> (MyBible book_number, max_chapters) for BDB <ref b="...">
 CANON66_TO_MYBIBLE = {
@@ -575,104 +575,153 @@ def _build_synonym_groups(as_xml_path, valid_topics):
     return rows
 
 
-def _parse_unabridged_bdb(zip_path):
-    """Load Unabridged BDB TSV from zip -> (strong_to_entries dict, bdbid_to_strong dict)."""
-    by_strong = OrderedDict()
-    bdbid_to_strong = {}
-    with zipfile.ZipFile(zip_path) as zf:
-        csv_name = [n for n in zf.namelist() if n.endswith(".csv") and not n.startswith("__MACOSX/")][0]
-        raw = zf.read(csv_name).decode("utf-8", errors="replace")
-    for line in raw.splitlines()[1:]:
-        parts = line.split("\t", 2)
-        if len(parts) < 3:
+def _expand_strongs_list(raw_str):
+    """Expand Aquifer Strong's strings like '251,256–57,740–41' into ['H251', 'H256', 'H257', ...]."""
+    out = []
+    for tok in re.split(r"[,;]+", raw_str):
+        tok = tok.strip().rstrip("+")
+        if not tok:
             continue
-        bdb_id, snum_col, content = parts[0].strip(), parts[1].strip(), parts[2].strip()
-        hnums = [f"H{int(n)}" for n in re.findall(r"H(\d+)", snum_col) if int(n) > 0]
-        if hnums and bdb_id not in bdbid_to_strong:
-            bdbid_to_strong[bdb_id] = hnums[0]
-        for hn in dict.fromkeys(hnums):
-            by_strong.setdefault(hn, []).append(content)
-    return by_strong, bdbid_to_strong
+        m_rng = re.match(r"^(\d+)\s*[-–—]\s*(\d+)$", tok)
+        if m_rng:
+            a_str, b_str = m_rng.group(1), m_rng.group(2)
+            a = int(a_str)
+            # Handle abbreviated end numbers like '168–69' -> 168..169, '704–05' -> 704..705
+            if len(b_str) < len(a_str):
+                b = int(a_str[: len(a_str) - len(b_str)] + b_str)
+            else:
+                b = int(b_str)
+            if 1 <= a <= b <= 8674 and (b - a) <= 20:
+                out.extend(f"H{n}" for n in range(a, b + 1))
+            elif 1 <= a <= 8674:
+                out.append(f"H{a}")
+        else:
+            m_one = re.match(r"^(\d+)", tok)
+            if m_one:
+                n = int(m_one.group(1))
+                if 1 <= n <= 8674:
+                    out.append(f"H{n}")
+    return list(dict.fromkeys(out))
 
 
-_BDB_REF_RE = re.compile(r"<ref\b([^>]*)>(.*?)</ref>", re.S)
-_BDB_ENTRY_RE = re.compile(r"<entry\b([^>]*)>(.*?)</entry>", re.S)
+def _parse_aquifer_bdb(cache_dir):
+    """Download & parse all 23 CC0 BibleAquifer BDB JSON files (real Arabic/Syriac/Ethiopic Unicode)."""
+    aq_dir = os.path.join(cache_dir, "aquifer_bdb")
+    os.makedirs(aq_dir, exist_ok=True)
+
+    def _fetch_one(fn):
+        return _fetch_cached(aq_dir, f"{AQUIFER_BDB_BASE}/{fn}", fn)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        paths = list(ex.map(_fetch_one, AQUIFER_BDB_FILES))
+
+    by_strong = OrderedDict()  # "H1254" -> list of raw sub-entry HTML strings
+    cid_to_strong = {}         # "BDB01431" -> "H1254"
+
+    p_block_re = re.compile(r"<p\b[^>]*>.*?</p>", re.S)
+    str_re = re.compile(r'<span\s+class="strongs-number">([^<]+)</span>')
+
+    for p in paths:
+        for item in json.loads(open(p, encoding="utf-8").read()):
+            cid = item.get("content_id", "")
+            body = re.sub(r"<style>.*?</style>", "", item.get("content", ""), flags=re.S)
+            # Split article into sub-entries keyed by each <p>'s <span class="strongs-number">
+            cur_hnums = []
+            cur_ps = []
+
+            def flush_sub():
+                nonlocal cur_hnums, cur_ps
+                if cur_hnums and cur_ps:
+                    chunk = "".join(cur_ps)
+                    if cid and cid not in cid_to_strong:
+                        cid_to_strong[cid] = cur_hnums[0]
+                    for hn in cur_hnums:
+                        by_strong.setdefault(hn, []).append(chunk)
+                cur_hnums = []
+                cur_ps = []
+
+            for pm in p_block_re.finditer(body):
+                p_html = pm.group(0)
+                sm = str_re.search(p_html)
+                if sm:
+                    hnums = _expand_strongs_list(sm.group(1))
+                    if hnums:
+                        flush_sub()
+                        cur_hnums = hnums
+                        cur_ps = [p_html]
+                        continue
+                if cur_hnums:
+                    cur_ps.append(p_html)
+            flush_sub()
+
+    return by_strong, cid_to_strong
 
 
-def _sanitize_bdb_html(raw_html, bdbid_to_strong, valid_topics, balance_fn):
-    """Clean Unabridged BDB entry HTML into strictly balanced, theme-aware MyBible HTML."""
+_AQ_BIBLE_REF_RE = re.compile(
+    r'<data\b[^>]*class="bible-ref"[^>]*data-start-ref="(\d{8})"[^>]*data-end-ref="(\d{8})"[^>]*>(.*?)</data>',
+    re.S,
+)
+_AQ_RES_REF_RE = re.compile(
+    r'<data\b[^>]*class="resource-ref"[^>]*data-content-id="(BDB\d+)"[^>]*>(.*?)</data>',
+    re.S,
+)
+
+
+def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics, balance_fn):
+    """Convert CC0 BibleAquifer BDB HTML (w/ real Arabic/Syriac/Ethiopic Unicode) to balanced MyBible HTML."""
     s = raw_html.strip()
-    # Strip boilerplate header, nav bar, removed refs, and trailing <hr>
-    s = re.sub(r"<h1\b[^>]*>.*?</h1>", "", s, flags=re.S | re.I)
-    s = re.sub(r'<div\s+class="navigation"[^>]*>.*?</div>', "", s, flags=re.S | re.I)
-    s = re.sub(r"<wrongReferenceRemoved\b[^>]*>.*?</wrongReferenceRemoved>", "", s, flags=re.S | re.I)
-    s = re.sub(r"<hr\s*/?>\s*$", "", s, flags=re.I)
-    s = re.sub(r"<placeholder\d+\s*/?>", "[…]", s)
+    # Strip redundant leading "[Str 1254]" tag since we're already inside the H1254 article
+    s = re.sub(r'<abbr>\s*\[Str<span\s+class="strongs-number">[^<]+</span>\]\s*</abbr>\s*', "", s)
 
-    # Convert <ref b="..." cBegin="..." vBegin="..." ...>label</ref> -> tappable B: hyperlinks
-    def _repl_ref(m):
-        attrs, label = m.group(1), re.sub(r"<[^>]+>", "", m.group(2)).strip()
+    # Convert <data class="bible-ref" data-start-ref="BBCCCVVV" ...>label</data> -> tappable B: links
+    def _repl_bref(m):
+        sref, eref = m.group(1), m.group(2)
+        label = re.sub(r"<[^>]+>", "", m.group(3)).strip()
         if not label:
             return ""
-        mb = re.search(r'\bb="(\d+)"', attrs)
-        mc1 = re.search(r'\bcBegin="(\d+)"', attrs)
-        mv1 = re.search(r'\bvBegin="(\d+)"', attrs)
-        if mb and mc1 and mv1:
-            bk_info = CANON66_TO_MYBIBLE.get(int(mb.group(1)))
-            if bk_info:
-                bnum, max_ch = bk_info
-                c1, v1 = int(mc1.group(1)), int(mv1.group(1))
-                if 1 <= c1 <= max_ch and 1 <= v1 <= 176:
-                    mc2 = re.search(r'\bcEnd="(\d+)"', attrs)
-                    mv2 = re.search(r'\bvEnd="(\d+)"', attrs)
-                    c2 = int(mc2.group(1)) if mc2 else c1
-                    v2 = int(mv2.group(1)) if mv2 else v1
-                    href = f"B:{bnum} {c1}:{v1}-{v2}" if (c2 == c1 and v1 < v2 <= 176) else f"B:{bnum} {c1}:{v1}"
-                    return f"<a href='{href}'>{label}</a>"
+        b1, c1, v1 = int(sref[:2]), int(sref[2:5]), int(sref[5:8])
+        b2, c2, v2 = int(eref[:2]), int(eref[2:5]), int(eref[5:8])
+        bk_info = CANON66_TO_MYBIBLE.get(b1)
+        if bk_info:
+            bnum, max_ch = bk_info
+            if 1 <= c1 <= max_ch and 1 <= v1 <= 176:
+                href = f"B:{bnum} {c1}:{v1}-{v2}" if (b2 == b1 and c2 == c1 and v1 < v2 <= 176) else f"B:{bnum} {c1}:{v1}"
+                return f"<a href='{href}'>{label}</a>"
         return label
 
-    s = _BDB_REF_RE.sub(_repl_ref, s)
+    s = _AQ_BIBLE_REF_RE.sub(_repl_bref, s)
 
-    # Convert <entry onclick="sn('H...')"> / <entry onclick="bdbid('BDB...')"> -> S: links
-    def _repl_entry(m):
-        attrs, label = m.group(1), re.sub(r"<[^>]+>", "", m.group(2)).strip()
-        if not label:
-            return ""
-        ms = re.search(r"sn\('([HG]\d+)'\)", attrs)
-        if ms and ms.group(1) in valid_topics:
-            return f"<a href='S:{ms.group(1)}'>{label}</a>"
-        mb = re.search(r"bdbid\('(BDB\d+)'\)", attrs)
-        if mb:
-            target = bdbid_to_strong.get(mb.group(1))
-            if target and target in valid_topics:
-                return f"<a href='S:{target}'>{label}</a>"
-        return label
+    # Convert <data class="resource-ref" data-content-id="BDB...">inner</data> -> tappable S: links
+    def _repl_rref(m):
+        cid, inner = m.group(1), m.group(2).strip()
+        target = cid_to_strong.get(cid)
+        plain = re.sub(r"<[^>]+>", "", inner).strip()
+        if target and target in valid_topics and plain:
+            return f"<a href='S:{target}'>{plain}</a>"
+        return inner
 
-    s = _BDB_ENTRY_RE.sub(_repl_entry, s)
+    s = _AQ_RES_REF_RE.sub(_repl_rref, s)
 
-    # Map BDB semantic inline tags to theme-aware MyBible HTML
-    s = re.sub(r"<(?:bdbheb|bdbarc|grk)\b[^>]*>", "<font color='%COLOR_PURPLE%'>", s)
-    s = re.sub(r"</(?:bdbheb|bdbarc|grk)>", "</font>", s)
-    s = re.sub(r"<highlightword\b[^>]*>", "<span class='gloss'><font color='%COLOR_GREEN%'>", s)
-    s = re.sub(r"</highlightword>", "</font></span>", s)
-    s = re.sub(r"<(?:highlight|transliteration)\b[^>]*>", "<em>", s)
-    s = re.sub(r"</(?:highlight|transliteration)>", "</em>", s)
-    s = re.sub(r"</?(?:lookup|reflink|checkingNeeded|big|u)\b[^>]*>", "", s)
-    # Split structural blocks (<div class="point">, <p>, <br>, <hr>) into flat, strictly balanced <p> elements
-    s = re.sub(r'<div\s+class="point"[^>]*>', "\n\x01PT\x01", s, flags=re.I)
-    s = re.sub(r"</?(?:div|p)\b[^>]*>|<br\s*/?>|<hr\s*/?>", "\n", s, flags=re.I)
+    # Color all non-Roman scripts (Hebrew, Arabic, Syriac, Ethiopic, Greek, Samaritan, Persian) in %COLOR_PURPLE%
+    s = re.sub(
+        r'<span\s+class="(?:hebrew|arabic|syriac|ethiopic|greek|samaritan|persian)"[^>]*>',
+        "<font color='%COLOR_PURPLE%'>",
+        s,
+    )
+    s = re.sub(r'<span\s+class="[^"]*"[^>]*>', "", s)
+    s = s.replace("</span>", "</font>")  # unbalanced extra </font> cleaned by _balance_bdb_line
+    s = re.sub(r"</?(?:abbr|data|blockquote)\b[^>]*>", "", s)
+    s = re.sub(r"<i\b[^>]*>", "<em>", s)
+    s = s.replace("</i>", "</em>")
+    s = re.sub(r"</?p\b[^>]*>|<br\s*/?>", "\n", s, flags=re.I)
 
     out = []
     for raw_line in s.splitlines():
-        is_pt = raw_line.startswith("\x01PT\x01")
-        line = raw_line.replace("\x01PT\x01", "").strip()
-        line = re.sub(r"\s+", " ", line)
+        line = re.sub(r"\s+", " ", raw_line).strip()
         if not line or not re.sub(r"<[^>]+>", "", line).strip():
             continue
-        # Ensure strict nesting balance for every inline tag (including <font> and <a>)
         line = _balance_bdb_line(line, balance_fn)
-        cls = "bdb-pt" if is_pt else "bdb"
-        out.append(f"<p class='{cls}'>{line}</p>")
+        out.append(f"<p class='bdb'>{line}</p>")
     return "".join(out)
 
 
@@ -719,13 +768,12 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
     hstrong_p = _fetch_cached(scache, HEBREW_STRONG_URL, "HebrewStrong.xml")
     gstrong_p = _fetch_cached(scache, GREEK_STRONG_URL, "strongsgreek.xml")
     as_p = _fetch_cached(scache, ABBOTT_SMITH_URL, "abbott_smith.xml")
-    bdb_p = _fetch_cached(scache, UNABRIDGED_BDB_URL, "unabridged_bdb.csv.zip")
 
     tbesh = _parse_step_lexicon(tbesh_p, "H")
     tbesg = _parse_step_lexicon(tbesg_p, "G")
     hstrong, h_edges = _parse_hebrew_strong(hstrong_p)
     gstrong, g_edges = _parse_greek_strong(gstrong_p)
-    unabridged_bdb, bdbid_to_strong = _parse_unabridged_bdb(bdb_p)
+    unabridged_bdb, cid_to_strong = _parse_aquifer_bdb(scache)
     kjv_counts, kjv_totals, kjv_first, morph_rows = _extract_kjv_stats_and_morph(mod_dir, cache_dir)
 
     all_topics = [f"H{i}" for i in range(1, 8675)] + [f"G{i}" for i in range(1, 5625)]
@@ -826,10 +874,10 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         else:
             out.append("<p class='def'><em>No definition available.</em></p>")
 
-        # 5. Full Unabridged BDB (1906) for OT Hebrew/Aramaic entries (with live B: & S: links)
+        # 5. Full Unabridged BDB (1906) from CC0 BibleAquifer (w/ real Arabic/Syriac/Ethiopic Unicode)
         if is_heb and topic in unabridged_bdb:
             bdb_chunks = [
-                _sanitize_bdb_html(raw_entry, bdbid_to_strong, valid_topics, balance_fn)
+                _sanitize_aquifer_bdb_html(raw_entry, cid_to_strong, valid_topics, balance_fn)
                 for raw_entry in unabridged_bdb[topic]
             ]
             bdb_chunks = [c for c in bdb_chunks if c]
@@ -891,9 +939,9 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         (
             "origin",
             f"{update_date} Built from STEPBible TBESH/TBESG (CC BY 4.0, https://github.com/STEPBible/STEPBible-Data), "
-            "Unabridged BDB 1906 (PD, https://github.com/eliranwong/unabridged-BDB-Hebrew-lexicon), "
-            "OpenScriptures HebrewStrong (CC BY 4.0), MorphGNT Strong's Greek (PD), Abbott-Smith TEI, "
-            "and Pure Cambridge Edition KJV counts.",
+            "BibleAquifer Unabridged BDB (CC0, https://github.com/BibleAquifer/BDBHebrewLexicon — with human-reviewed "
+            "Arabic, Syriac, Ethiopic, Persian & Samaritan Unicode glyphs), OpenScriptures HebrewStrong (CC BY 4.0), "
+            "MorphGNT Strong's Greek (PD), Abbott-Smith TEI, and Pure Cambridge Edition KJV counts.",
         ),
         ("history_of_changes", f"({update_date}) Initial release (14,298 OT+NT entries: STEPBible homographs, full Unabridged BDB, Abbott-Smith/LSJ + LXX, KJV counts, cognates, synonyms & morphology)."),
         ("cognate_strong_numbers_info", "Cognates: %s"),

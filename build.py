@@ -2990,6 +2990,9 @@ def verify_dictionary_module(mod, zip_path):
         # Spot check canonical H/G entries & homograph disambiguation
         h2617 = con.execute("SELECT definition, short_definition FROM dictionary WHERE topic='H2617'").fetchone()
         assert h2617 and "H2617A" in h2617[0] and "H2617B" in h2617[0] and "Unabridged BDB" in h2617[0] and "href='B:" in h2617[0], "Missing H2617 homograph/BDB"
+        h1254 = con.execute("SELECT definition FROM dictionary WHERE topic='H1254'").fetchone()[0]
+        assert re.search(r"[\u0600-\u06FF]", h1254) and re.search(r"[\u0700-\u074F]", h1254), "Missing Arabic/Syriac Unicode in H1254"
+        assert "placeholder" not in h1254.lower(), "Leftover placeholder in H1254"
         g1344 = con.execute("SELECT definition, short_definition FROM dictionary WHERE topic='G1344'").fetchone()
         assert g1344 and "href='B:" in g1344[0] and "KJV (" in g1344[0], "Missing G1344 links/KJV count"
     else:
