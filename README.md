@@ -41,6 +41,12 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 | `Dickson-c` | **David Dickson** — *Complete Commentaries* (Psalms, Matthew & All 21 NT Epistles, 1651–1659) | 23 books (150 Ps, Matt, Rom–Jude) | 6,533 | Public domain / CC0 ([EEBO-TCP](https://github.com/textcreationpartnership)) |
 | `Ness-c` | **Christopher Ness** — *A Compleat History and Mystery of the Old and New Testament* (4 vols, 1696) | 29 books (Gen–Rev, 271 ch) | 271 | Public domain / CC0 ([EEBO-TCP A52807](https://github.com/textcreationpartnership/A52807)) |
 | `ScottPs-c` | **Thomas Scott** — *Explanatory Notes on the Psalms* (1788–1792) | Psalms (149 ch) | 149 | Public domain |
+| `Mather-c` | **Cotton Mather** — *Biblia Americana* (1693–1728; Mohr Siebeck critical ed., Vols. 1–5 & 9–10) | 46 books (Gen–Jer, Rom–Rev; 908 ch; Vols. 6–8 Lam–Mal & Gospels–Acts pending) | 5,857 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) (relicensed May 2026; ed. R. Smolinski, K. P. Minkema, H. C. Maddux, J. Stievermann & R. E. Brown, Mohr Siebeck, via [Reformed Books Online](https://reformedbooksonline.com/mathers-whole-bible-commentary/); modern editorial apparatus footnotes omitted) |
+| `PooleSyn-c` | **Matthew Poole** — *Synopsis Criticorum* (5 vols, 1669–1676) | 66 books (1,115 ch) | 25,647 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
+| `Piscator-c` | **Johannes Piscator** — *Commentarii in Omnes Libros VT & NT* (5 vols, 1646) | 66 books (1,097 ch) | 13,904 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
+| `DeDieu-c` | **Ludovicus de Dieu** — *Critica Sacra* (1693) | 49 books (OT & NT difficult texts) | 2,718 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
+| `Cocceius-c` | **Johannes Cocceius** — *Biblical Commentaries* (*Opera Omnia* Vols. 1–6, 1673–1675) | 53 books (Gen–Deut, Judg, Ps–Mal, all 27 NT; 736 ch) | 4,301 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
+| `Beza-c` | **Theodore Beza** — *Novum Testamentum Annotationes* (1598) | 27 books (Whole NT; 247 ch) | 2,576 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
 
 ## Rebuilding
 
@@ -48,4 +54,4 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 python3 build.py
 ```
 
-Requires only Python 3 standard library (`sqlite3`, `zipfile`, `urllib`, `json`) and `git`.
+Requires Python 3 standard library (`sqlite3`, `zipfile`, `urllib`, `json`) and `git` (rebuilding `Mather-c` from raw PDFs uses PyMuPDF via `uv`).

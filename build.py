@@ -2903,7 +2903,9 @@ def check_balanced_html(html_str):
 
 
 import build_kjv
+import build_mather
 import build_strongs
+import build_tfr
 
 
 def verify_bible_module(mod, zip_path):
@@ -3207,6 +3209,35 @@ def verify_all(registry):
                 "SELECT COUNT(DISTINCT chapter_number_from) FROM commentaries WHERE book_number=510"
             ).fetchone()[0]
             assert acts_chaps == 28, f"Expected 28 Acts chapters in Ness, got {acts_chaps}"
+        if mod["file_name"] == "Mather-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            chaps_cnt = con.execute(
+                "SELECT COUNT(DISTINCT book_number || ':' || chapter_number_from) "
+                "FROM commentaries WHERE chapter_number_from > 0"
+            ).fetchone()[0]
+            assert books_cnt == 46, f"Expected 46 books in Mather, got {books_cnt}"
+            assert chaps_cnt >= 900, f"Expected >=900 chapters in Mather, got {chaps_cnt}"
+            assert "CC BY-SA 4.0" in info["detailed_info"] and "CC BY-SA 4.0" in info["origin"]
+        if mod["file_name"] == "PooleSyn-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt == 66 and cnt > 25000, f"PooleSyn check failed: {books_cnt} books, {cnt} rows"
+            assert "The Faith Received" in info["origin"]
+        if mod["file_name"] == "Piscator-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt == 66 and cnt > 13000, f"Piscator check failed: {books_cnt} books, {cnt} rows"
+            assert "The Faith Received" in info["origin"]
+        if mod["file_name"] == "DeDieu-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt >= 45 and cnt > 2500, f"DeDieu check failed: {books_cnt} books, {cnt} rows"
+            assert "The Faith Received" in info["origin"]
+        if mod["file_name"] == "Cocceius-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt >= 50 and cnt > 4000, f"Cocceius check failed: {books_cnt} books, {cnt} rows"
+            assert "The Faith Received" in info["origin"]
+        if mod["file_name"] == "Beza-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt == 27 and cnt > 2000, f"Beza check failed: {books_cnt} books, {cnt} rows"
+            assert "The Faith Received" in info["origin"]
         con.close()
         os.remove(tmp_db)
     print("ALL VERIFICATION CHECKS PASSED!")
@@ -3247,6 +3278,12 @@ def main():
         build_dickson(),
         build_ness(),
         build_scott_psalms(),
+        build_mather.build_mather(
+            CACHE_DIR, MAX_CHAPS, expand_ranges_with_fragments, write_module, fmt_heading, link_scripture_refs
+        ),
+        *build_tfr.build_all_tfr(
+            CACHE_DIR, MAX_CHAPS, expand_ranges_with_fragments, write_module, fmt_heading, link_scripture_refs
+        ),
     ]
     registry = {
         "url": f"{BASE_RAW}/reformed.registry.json",

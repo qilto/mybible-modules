@@ -154,6 +154,54 @@
       "description": "Thomas Scott — Explanatory Notes on the Psalms (1788)",
       "update_date": "2026-12-13",
       "update_info": "(2026-12-13) Improved typography, lemma headers, and tappable Bible cross-reference links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Mather-c.commentaries.zip",
+      "file_name": "Mather-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Cotton Mather — Biblia Americana (Vols. 1–5, 9–10; CC BY-SA 4.0)",
+      "update_date": "2026-12-18",
+      "update_info": "(2026-12-18) Initial release — CC BY-SA 4.0 Vols. 1–5 & 9–10 (46 books, Gen–Jer & Rom–Rev; Mohr Siebeck critical edition via Reformed Books Online; Vols. 6–8 pending CC BY-SA)"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/PooleSyn-c.commentaries.zip",
+      "file_name": "PooleSyn-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Matthew Poole — Synopsis Criticorum (1669–1676; The Faith Received)",
+      "update_date": "2026-12-18",
+      "update_info": "(2026-12-18) Initial release — 5-volume Latin Synopsis Criticorum in English (AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Piscator-c.commentaries.zip",
+      "file_name": "Piscator-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Johannes Piscator — Whole Bible Commentaries (1646; The Faith Received)",
+      "update_date": "2026-12-18",
+      "update_info": "(2026-12-18) Initial release — complete OT & NT Commentaries in English (AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/DeDieu-c.commentaries.zip",
+      "file_name": "DeDieu-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Ludovicus de Dieu — Critica Sacra (1693; The Faith Received)",
+      "update_date": "2026-12-18",
+      "update_info": "(2026-12-18) Initial release — Critica Sacra (OT & NT difficult texts) in English (AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Cocceius-c.commentaries.zip",
+      "file_name": "Cocceius-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Johannes Cocceius — Biblical Commentaries (1673; The Faith Received)",
+      "update_date": "2026-12-18",
+      "update_info": "(2026-12-18) Initial release — Biblical Commentaries from Opera Omnia Vols. 1–6 (AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Beza-c.commentaries.zip",
+      "file_name": "Beza-c.commentaries.zip",
+      "language_code": "en",
+      "description": "Theodore Beza — New Testament Annotations (1598; The Faith Received)",
+      "update_date": "2026-12-18",
+      "update_info": "(2026-12-18) Initial release — 1598 New Testament Annotations in English (AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
     }
   ]
 }
