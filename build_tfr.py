@@ -6,6 +6,7 @@ import html
 import json
 import os
 import re
+import unicodedata
 import urllib.request
 from collections import OrderedDict
 
@@ -224,8 +225,43 @@ def resolve_inline_footnotes(line, fns, mode="cite"):
     return _FN_REF_RE.sub(_repl, line)
 
 
+# 22-letter Semitic abjad -> standard Hebrew square script (fixes TFR OCR glitches that render as □ on mobile)
+_HEB_22 = "אבגדהוזחטיכלמנסעפצקרשת"
+_SEMITIC_TO_HEB = {}
+for _i, _h in enumerate(_HEB_22):
+    _SEMITIC_TO_HEB[0x10900 + _i] = _h  # Phoenician U+10900..U+10915
+    _SEMITIC_TO_HEB[0x10840 + _i] = _h  # Imperial Aramaic U+10840..U+10855
+    _SEMITIC_TO_HEB[0x0800 + _i] = _h   # Samaritan U+0800..U+0815
+for _cp in range(0x0816, 0x083F):
+    _SEMITIC_TO_HEB[_cp] = ""           # Strip Samaritan combining marks/punctuation
+
+# OCR hallucination loop in De Dieu (e.g. Luke 11:42-53: "ﭐנּﭐﭐﭐ ﭐנּﭐﭐﭐ")
+_OCR_ALEF_LOOP_RE = re.compile(r"(?:[\uFB50-\uFBFF][\u0590-\u05FF\uFB50-\uFBFF\s]*){2,}")
+
+
+def sanitize_tfr_scripts(text):
+    """Normalize TFR OCR script glitches (Phoenician/Imperial Aramaic/Samaritan/Fraktur/ﭐנּﭐ loops)."""
+    if not text:
+        return text
+    # Replace repeated ﭐנּﭐ OCR-garbage loops first
+    if "\uFB50" in text:
+        text = _OCR_ALEF_LOOP_RE.sub("[Syriac/Arabic text illegible] ", text)
+    # Map Phoenician / Imperial Aramaic / Samaritan -> standard Hebrew square script
+    text = text.translate(_SEMITIC_TO_HEB)
+    # Normalize Mathematical Fraktur/Alnum (𝔤𝔢𝔥𝔢𝔫𝔫𝔞 -> gehenna) and Hebrew/Arabic Presentation Forms
+    out = []
+    for ch in text:
+        cp = ord(ch)
+        if (0x1D400 <= cp <= 0x1D7FF) or (0xFB1D <= cp <= 0xFB4F) or (0xFB50 <= cp <= 0xFDFF) or (0xFE70 <= cp <= 0xFEFF):
+            out.append(unicodedata.normalize("NFKC", ch))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def md_inline_to_html(text):
     """Safely convert Markdown inline **bold** / *italic* to balanced HTML (escaping raw text first)."""
+    text = sanitize_tfr_scripts(text)
     # Strip markdown image syntax ![alt](url) if any ever appears
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
     # Strip markdown links [label](url) -> label

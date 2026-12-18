@@ -229,7 +229,9 @@ def link_scripture_refs(html_str):
     return "".join(out)
 
 
-_GREEK_HEB_RE = re.compile(r"([\u0370-\u03FF\u1F00-\u1FFF]+|[\u0590-\u05FF]+)")
+_GREEK_HEB_RE = re.compile(
+    r"([\u0370-\u03FF\u1F00-\u1FFF]+|[\u0590-\u05FF]+|[\u0600-\u06FF]+|[\u0700-\u074F]+|[\u1200-\u137F]+)"
+)
 _ABBREV_END_RE = re.compile(
     r"(?:\b(?:Gen|Exod|Exo|Lev|Levit|Num|Numb|Deut|Deu|Josh|Judg|Jud|Sam|Kin|King|Kings|"
     r"Chr|Chron|Neh|Nehem|Est|Esth|Ps|Psa|Psal|Prov|Pro|Eccl|Eccles|Cant|Isa|Isai|Esa|Jer|Jerem|"
