@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 from collections import Counter, OrderedDict
 
@@ -593,6 +594,20 @@ def _ensure_extracted(cache_dir):
         )
 
 
+_CYR_TO_GREEK = str.maketrans({"\u0410": "\u0391", "\u0406": "\u0399"})
+
+
+def _normalize_mather_scripts(text):
+    """Normalize Hebrew presentation forms (U+FB1D..FB4F) and Cyrillic-encoded Greek capitals."""
+    text = text.translate(_CYR_TO_GREEK)
+    if any("\uFB1D" <= ch <= "\uFB4F" for ch in text):
+        text = "".join(
+            unicodedata.normalize("NFKC", ch) if "\uFB1D" <= ch <= "\uFB4F" else ch
+            for ch in text
+        )
+    return text
+
+
 def build_mather(
     cache_dir,
     max_chaps,
@@ -672,6 +687,7 @@ def build_mather(
         body = "".join(parts).strip()
         if not body:
             continue
+        body = _normalize_mather_scripts(body)
         body = link_scripture_refs(body)
         raw_rows.append((bnum, cnum, v1, cnum, v2, 0, body))
 
