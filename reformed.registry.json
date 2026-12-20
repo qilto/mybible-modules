@@ -49,7 +49,7 @@
       "language_code": "en",
       "description": "Matthew Henry — Complete Commentary on the Whole Bible",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Poole.commentaries.zip",
@@ -97,7 +97,7 @@
       "language_code": "en",
       "description": "J.C. Ryle — Expository Thoughts on the Gospels",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/EngAnn1657-c.commentaries.zip",
@@ -137,7 +137,7 @@
       "language_code": "en",
       "description": "David Dickson — Complete Commentaries (Psalms, Matthew & Epistles)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Ness-c.commentaries.zip",
@@ -145,7 +145,7 @@
       "language_code": "en",
       "description": "Christopher Ness — History & Mystery of the OT & NT (1696)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/ScottPs-c.commentaries.zip",
@@ -161,7 +161,7 @@
       "language_code": "en",
       "description": "Cotton Mather — Biblia Americana (Vols. 1–5, 9–10; CC BY-SA 4.0)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/PooleSyn-c.commentaries.zip",
@@ -169,7 +169,7 @@
       "language_code": "en",
       "description": "Matthew Poole — Synopsis Criticorum (1669–1676; The Faith Received)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Piscator-c.commentaries.zip",
@@ -177,7 +177,7 @@
       "language_code": "en",
       "description": "Johannes Piscator — Whole Bible Commentaries (1646; The Faith Received)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/DeDieu-c.commentaries.zip",
@@ -193,7 +193,7 @@
       "language_code": "en",
       "description": "Johannes Cocceius — Biblical Commentaries (1673; The Faith Received)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Beza-c.commentaries.zip",

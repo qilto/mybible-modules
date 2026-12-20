@@ -597,10 +597,16 @@ def write_module(abbr, description, detailed_info, origin, rows, html_style=DEFA
     )
 
     if fragments:
-        cur.execute("CREATE TABLE content_fragments (id TEXT, fragment TEXT)")
+        # Include both 'fragment' (official MyBible spec) and 'text' (workaround for MyBible MP 6.1.2
+        # querying 'SELECT id, text FROM content_fragments') so modules work on classic MyBible & MP.
+        cur.execute("CREATE TABLE content_fragments (id TEXT, fragment TEXT, text TEXT)")
         cur.executemany(
-            "INSERT INTO content_fragments (id, fragment) VALUES (?, ?)",
-            [(fid, postprocess_article(fhtml)) for fid, fhtml in fragments.items()],
+            "INSERT INTO content_fragments (id, fragment, text) VALUES (?, ?, ?)",
+            [
+                (fid, processed, processed)
+                for fid, fhtml in fragments.items()
+                for processed in (postprocess_article(fhtml),)
+            ],
         )
         cur.execute("CREATE UNIQUE INDEX content_fragments_index ON content_fragments (id)")
 
@@ -3570,7 +3576,10 @@ def verify_all(registry):
         ).fetchone()
         frag_map = {}
         if has_frags:
-            for fid, fhtml in con.execute("SELECT id, fragment FROM content_fragments"):
+            fcols = {r[1] for r in con.execute("PRAGMA table_info(content_fragments)")}
+            assert {"id", "fragment", "text"}.issubset(fcols), f"content_fragments missing fragment/text in {mod['file_name']}: {fcols}"
+            for fid, fhtml, ftxt in con.execute("SELECT id, fragment, text FROM content_fragments"):
+                assert fhtml == ftxt, f"content_fragments fragment!=text for {fid} in {mod['file_name']}"
                 frag_map[fid] = fhtml
                 errs = check_balanced_html(fhtml)
                 if errs:
