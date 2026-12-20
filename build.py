@@ -3262,7 +3262,15 @@ def verify_bible_module(mod, zip_path):
 
     vcnt = con.execute("SELECT COUNT(*) FROM verses").fetchone()[0]
     bcnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM verses").fetchone()[0]
-    assert vcnt == 31102 and bcnt == 66, f"Expected 31102 verses / 66 books, got {vcnt}/{bcnt}"
+    assert vcnt == 36825 and bcnt == 81, f"Expected 36825 verses / 81 books (66 + 15 Apocrypha), got {vcnt}/{bcnt}"
+
+    # Verify gapless 1-based chapters and verses for all 81 books
+    for (bnum,) in con.execute("SELECT book_number FROM books ORDER BY sorting_order"):
+        chaps = [r[0] for r in con.execute("SELECT DISTINCT chapter FROM verses WHERE book_number=? ORDER BY chapter", (bnum,))]
+        assert chaps == list(range(1, len(chaps) + 1)), f"Chapter gap in book {bnum}: {chaps}"
+        for ch in chaps:
+            vs = [r[0] for r in con.execute("SELECT verse FROM verses WHERE book_number=? AND chapter=? ORDER BY verse", (bnum, ch))]
+            assert vs == list(range(1, len(vs) + 1)), f"Verse gap in book {bnum} ch {ch}: {vs[:10]}"
 
     # Verify footnote marker 1:1 correspondence & unique markers per verse
     fn_rows = fcon.execute(
@@ -3311,13 +3319,35 @@ def verify_bible_module(mod, zip_path):
     scnt = con.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
     icnt = con.execute("SELECT COUNT(*) FROM introductions").fetchone()[0]
     mcnt = con.execute("SELECT COUNT(*) FROM morphology_indications").fetchone()[0]
-    assert icnt == 67, f"Expected 67 introductions (module + 66 books), got {icnt}"
-    assert scnt > 2000, f"Expected >2000 section subheadings, got {scnt}"
+    assert icnt == 82, f"Expected 82 introductions (module + 66 canonical + 15 Apocrypha), got {icnt}"
+    assert scnt > 3500, f"Expected >3500 section subheadings, got {scnt}"
     for bnum, ihtml in con.execute("SELECT book_number, introduction FROM introductions"):
         assert not check_balanced_html(ihtml.replace("<br/>", "<br>")), f"Unbalanced intro HTML for book {bnum}"
+
+    # Apocrypha spot-checks: text, italics, subheadings, Prologues intro, marginal & archaic notes
+    esd11 = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", con.execute("SELECT text FROM verses WHERE book_number=165 AND chapter=1 AND verse=1").fetchone()[0]).strip()
+    assert "Josias held the feast of the passover" in esd11, f"Bad 1 Esdras 1:1: {esd11!r}"
+    assert con.execute("SELECT COUNT(*) FROM verses WHERE book_number=145").fetchone()[0] == 15, "Prayer of Manasses must have 15 verses"
+    assert con.execute("SELECT COUNT(DISTINCT chapter) FROM verses WHERE book_number=192").fetchone()[0] == 7, "Additions to Esther must have 7 chapters"
+    assert con.execute("SELECT COUNT(DISTINCT chapter) FROM verses WHERE book_number=320").fetchone()[0] == 5, "Baruch must have 5 chapters"
+    assert con.execute("SELECT COUNT(*) FROM verses WHERE book_number=315").fetchone()[0] == 73, "Epistle of Jeremy must have 73 verses"
+    sir_intro = con.execute("SELECT introduction FROM introductions WHERE book_number=280").fetchone()[0]
+    assert "Prologue of the Wisdom of Jesus" in sir_intro, "Missing 1611 Sirach Prologue in Sirach intro"
+    apoc_ital = con.execute("SELECT COUNT(*) FROM verses WHERE book_number IN (165,468,170,180,192,270,280,320,315,323,325,345,145,462,464) AND text LIKE '%<i>%'").fetchone()[0]
+    assert apoc_ital > 3000, f"Expected >3000 Apocrypha verses with italics, got {apoc_ital}"
+    apoc_fn = fcon.execute("SELECT COUNT(*) FROM commentaries WHERE book_number IN (165,468,170,180,192,270,280,320,315,323,325,345,145,462,464)").fetchone()[0]
+    assert apoc_fn > 6800, f"Expected >6800 Apocrypha footnotes (RV margin + archaic + [G] Greek Strong's), got {apoc_fn}"
+    apoc_g_books = fcon.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries WHERE marker='[G]'").fetchone()[0]
+    apoc_g_cnt = fcon.execute("SELECT COUNT(*) FROM commentaries WHERE marker='[G]'").fetchone()[0]
+    assert apoc_g_books == 14 and apoc_g_cnt >= 4700, f"Expected 14 Greek Apocrypha books & >=4700 [G] notes, got {apoc_g_books}/{apoc_g_cnt}"
+    for b, c, v, txt in fcon.execute("SELECT book_number, chapter_number_from, verse_number_from, text FROM commentaries WHERE marker='[G]'"):
+        s_links = re.findall(r"href='S:([^']+)'", txt)
+        assert all(re.fullmatch(r"G\d{1,4}", sl) for sl in s_links), f"Invalid S: link in [G] note at {(b,c,v)}: {s_links[:5]}"
+    apoc_stories = con.execute("SELECT COUNT(*) FROM stories WHERE book_number IN (165,468,170,180,192,270,280,320,315,323,325,345,145,462,464)").fetchone()[0]
+    assert apoc_stories >= 180, f"Expected >=180 Apocrypha subheadings, got {apoc_stories}"
     print(
-        f"  Verified {mod['file_name']}: {vcnt} verses, {scnt} subheadings, "
-        f"{icnt} intros, {mcnt} morph rules, {matched_fn} matched footnotes, 0 tag errors"
+        f"  Verified {mod['file_name']}: {vcnt} verses ({bcnt} books), {scnt} subheadings ({apoc_stories} apoc), "
+        f"{icnt} intros, {mcnt} morph rules, {matched_fn} matched footnotes ({apoc_fn} apoc, {apoc_g_cnt} [G]), 0 tag errors"
     )
     con.close()
     fcon.close()
