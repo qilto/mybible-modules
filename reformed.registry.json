@@ -202,6 +202,14 @@
       "description": "Theodore Beza — New Testament Annotations (1598; The Faith Received)",
       "update_date": "2026-12-20",
       "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/HaydockApoc-c.commentaries.zip",
+      "file_name": "HaydockApoc-c.commentaries.zip",
+      "language_code": "en",
+      "description": "George Leo Haydock — Apocrypha / Deuterocanonical Commentary (1859)",
+      "update_date": "2026-12-20",
+      "update_info": "(2026-12-20) Initial release: 2,269 verse-by-verse notes across all 12 Vulgate Deuterocanonical / Apocrypha books mapped to KJV versification with tappable B: Scripture links"
     }
   ]
 }

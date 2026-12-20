@@ -47,6 +47,7 @@ Custom Extra Module Registry providing classic Reformed Bible commentaries for [
 | `DeDieu-c` | **Ludovicus de Dieu** — *Critica Sacra* (1693) | 49 books (OT & NT difficult texts) | 2,718 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
 | `Cocceius-c` | **Johannes Cocceius** — *Biblical Commentaries* (*Opera Omnia* Vols. 1–6, 1673–1675) | 53 books (Gen–Deut, Judg, Ps–Mal, all 27 NT; 736 ch) | 4,301 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
 | `Beza-c` | **Theodore Beza** — *Novum Testamentum Annotationes* (1598) | 27 books (Whole NT; 247 ch) | 2,576 | Underlying Latin PD; English AI translation by [The Faith Received](https://mereorthodoxy.com/the-faith-received/) (Mere Orthodoxy), used with permission |
+| `HaydockApoc-c` | **George Leo Haydock** — *Apocrypha / Deuterocanonical Commentary* (1859, Catholic) | 12 Apocrypha books (Tob, Jdt, EsthGr, Wis, Sir, Bar, EpJer, S3y, Sus, Bel, 1–2 Mac) | 2,269 | Public domain (1859 Edward Dunigan & Brother English transcription via [the-catholic-bible](https://pypi.org/project/the-catholic-bible/)) |
 
 ## Rebuilding
 

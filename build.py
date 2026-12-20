@@ -45,10 +45,17 @@ BOOKS = [
     (670, "1PE", "1Pet", 5), (680, "2PE", "2Pet", 3), (690, "1JN", "1Jn", 5), (700, "2JN", "2Jn", 1),
     (710, "3JN", "3Jn", 1), (720, "JUD", "Jud", 1), (730, "REV", "Rev", 22),
 ]
-USFM_TO_NUM = {code: num for num, code, _, _ in BOOKS}
+APOC_BOOKS = [
+    (165, "1ES", "1Esd", 9), (468, "2ES", "2Esd", 16), (170, "TOB", "Tob", 14),
+    (180, "JDT", "Jdt", 16), (192, "ESG", "EsthGr", 7), (270, "WIS", "Wis", 19),
+    (280, "SIR", "Sir", 51), (320, "BAR", "Bar", 5), (315, "LJE", "EpJer", 1),
+    (323, "S3Y", "S3y", 1), (325, "SUS", "Sus", 1), (345, "BEL", "Bel", 1),
+    (145, "MAN", "Man", 1), (462, "1MA", "1Mac", 16), (464, "2MA", "2Mac", 15),
+]
+USFM_TO_NUM = {code: num for num, code, _, _ in BOOKS + APOC_BOOKS}
 USFM_TO_NUM.update({"SOS": 260, "NAH": 410, "SOL": 260, "EZE": 330, "JOE": 360, "PHL": 570})
-NUM_TO_SHORT = {num: short for num, _, short, _ in BOOKS}
-MAX_CHAPS = {num: chaps for num, _, _, chaps in BOOKS}
+NUM_TO_SHORT = {num: short for num, _, short, _ in BOOKS + APOC_BOOKS}
+MAX_CHAPS = {num: chaps for num, _, _, chaps in BOOKS + APOC_BOOKS}
 
 # Theme-aware CSS (MyBible substitutes %COLOR_*% for active Light/Dark/Sepia theme)
 # Theme-aware 5-color CSS (MyBible substitutes %COLOR_*% for Light/Dark/Sepia themes)
@@ -153,6 +160,16 @@ BOOK_ALIASES = {
     "3 John": 710, "3 Joh": 710, "3John": 710,
     "Jude": 720,
     "Revelation": 730, "Revel": 730, "Rev": 730, "Apoc": 730,
+    # Apocrypha / Deuterocanonical book aliases
+    "1 Esdras": 165, "1 Esd": 165, "I Esdras": 165, "I Esd": 165,
+    "2 Esdras": 468, "2 Esd": 468, "II Esdras": 468, "II Esd": 468,
+    "Tobit": 170, "Tobias": 170, "Tob": 170,
+    "Judith": 180, "Jdt": 180,
+    "Wisdom of Solomon": 270, "Wisdom": 270, "Wisd": 270, "Wis": 270,
+    "Ecclesiasticus": 280, "Ecclus": 280, "Sirach": 280, "Sir": 280,
+    "Baruch": 320, "Bar": 320,
+    "1 Maccabees": 462, "1 Macc": 462, "1 Mac": 462, "I Macc": 462, "I Mac": 462, "1Mach": 462, "1 Mach": 462,
+    "2 Maccabees": 464, "2 Macc": 464, "2 Mac": 464, "II Macc": 464, "II Mac": 464, "2Mach": 464, "2 Mach": 464,
 }
 
 ROMAN_MAP = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
@@ -3241,6 +3258,103 @@ import build_strongs
 import build_tfr
 
 
+def build_haydock_apoc():
+    """Build HaydockApoc-c.commentaries.zip — George Leo Haydock's 1859 Apocrypha/Deuterocanon commentary."""
+    apoc_cache = "/private/var/folders/sn/40d613qx7q96qpdz0dpw1q8r0000gq/T/opencode/apoc_comm_cache"
+    os.makedirs(apoc_cache, exist_ok=True)
+    whl_path = os.path.join(apoc_cache, "the_catholic_bible.whl")
+    if not os.path.exists(whl_path):
+        whl_url = (
+            "https://files.pythonhosted.org/packages/e5/df/"
+            "adc6a3476b1ee2f59e58d41779f2bf1640f81d045958eb2a5fc93e5c0675/"
+            "the_catholic_bible-2.0.0-py3-none-any.whl"
+        )
+        req = urllib.request.Request(whl_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            open(whl_path, "wb").write(r.read())
+
+    with zipfile.ZipFile(whl_path) as zf:
+        entries = json.loads(zf.read("catholic_bible/data/commentary/haydock.json").decode("utf-8"))["entries"]
+
+    mv = get_max_verses()
+    direct_map = {"TOB": 170, "JDT": 180, "WIS": 270, "SIR": 280, "1MA": 462, "2MA": 464}
+    grouped = OrderedDict()  # (bnum, ch, v) -> [html_para, ...]
+
+    def fmt_haydock_note(body_html, vulgate_note=""):
+        # Strip leaked verse-number/tag fragments at start (e.g. '7.</strong> ') & balance inline tags
+        t = re.sub(r"\s+", " ", body_html).strip()
+        t = re.sub(r"^(?:Ver\.?\s*)?\d+\.?\s*</strong>\s*", "", t, flags=re.I)
+        t = re.sub(r"<strong>(.*?)</strong>", r"<b>\1</b>", t)
+        t = re.sub(r"</?strong>", "", t)
+        t = balance_inline_tags(t)
+        t = re.sub(
+            r"^(?:<em>([^<]{1,80})</em>)",
+            lambda m: fmt_lemma(m.group(1)),
+            t,
+        )
+        t = re.sub(
+            r"—\s*<em>([^<]{1,80})</em>",
+            lambda m: "— " + fmt_lemma(m.group(1)),
+            t,
+        )
+        prefix = f"<em>({vulgate_note})</em> " if vulgate_note else ""
+        return f"<p>{prefix}{link_scripture_refs(style_lang_and_orig(t))}</p>"
+
+    for e in entries:
+        b, c_s, v_s = e["start"].split(".")
+        c, v = int(c_s), int(v_s)
+        body = (e.get("body") or {}).get("en-US", "").strip()
+        if not body:
+            continue
+        tb = tc = tv = None
+        v_note = ""
+        if b in direct_map:
+            tb, tc, tv = direct_map[b], c, v
+        elif b == "BAR":
+            if 1 <= c <= 5:
+                tb, tc, tv = 320, c, v
+            elif c == 6:
+                tb, tc, tv = 315, 1, v
+        elif b == "EST":
+            if (c == 10 and v >= 4) or (11 <= c <= 16):
+                tb, tc, tv = 192, c - 9, v
+                v_note = f"KJV/Vulg. Esth. {c}:{v}"
+        elif b == "DAN":
+            if c == 3 and 24 <= v <= 90:
+                tb, tc, tv = 323, 1, v - 23
+                v_note = f"Vulg. Dan. 3:{v}"
+            elif c == 13:
+                tb, tc, tv = 325, 1, v
+            elif c == 14:
+                tb, tc, tv = 345, 1, v
+        if tb is None:
+            continue
+        max_v = mv.get((tb, tc), 176)
+        if tv > max_v:
+            v_note = f"Vulgate {c}:{v}"
+            tv = max_v
+        grouped.setdefault((tb, tc, tv), []).append(fmt_haydock_note(body, v_note))
+
+    rows = [(b, c, v, c, v, 0, "".join(parts)) for (b, c, v), parts in grouped.items()]
+    description = "George Leo Haydock — Apocrypha / Deuterocanonical Commentary (1859)"
+    detailed_info = (
+        "<h2>George Leo Haydock — Commentary on the Apocrypha / Deuterocanon (1859)</h2>"
+        "<p>Verse-by-verse notes compiled by <b>Rev. George Leo Haydock</b> (1811–1859, drawing on Calmet, "
+        "Menochius, Tirinus, and the Church Fathers) covering all <b>12 Deuterocanonical / Apocrypha books</b> "
+        "in the Latin Vulgate: Tobit, Judith, Additions to Esther, Wisdom of Solomon, Ecclesiasticus (Sirach), "
+        "Baruch, Epistle of Jeremy, Song of the Three, Susanna, Bel and the Dragon, 1 Maccabees, and 2 Maccabees "
+        "(1–2 Esdras and Prayer of Manasses are outside the Vulgate canon).</p>"
+        "<p><em>Note:</em> Catholic commentary tradition; included as a clean, non-OCR verse-by-verse companion "
+        "for the Apocrypha books in <b>KJV</b>. Vulgate verses beyond KJV chapter lengths are preserved under the "
+        "chapter's closing verse with a <em>(Vulgate c:v)</em> note.</p>"
+    )
+    origin = (
+        f"{UPDATE_DATE} Public domain 1859 Edward Dunigan & Brother English transcription of Haydock's "
+        "Catholic Bible Commentary (Deuterocanonical books), mapped to KJV Apocrypha versification."
+    )
+    return write_module("HaydockApoc-c", description, detailed_info, origin, rows)
+
+
 def verify_bible_module(mod, zip_path):
     """Verify Bible + bundled Footnotes ZIP module against MyBible spec."""
     with zipfile.ZipFile(zip_path) as zf:
@@ -3608,6 +3722,10 @@ def verify_all(registry):
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
             assert books_cnt == 27 and cnt > 2000, f"Beza check failed: {books_cnt} books, {cnt} rows"
             assert "The Faith Received" in info["origin"]
+        if mod["file_name"] == "HaydockApoc-c.commentaries.zip":
+            books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
+            assert books_cnt == 12 and cnt > 2000, f"HaydockApoc check failed: {books_cnt} books, {cnt} rows"
+            assert "Haydock" in info["origin"]
         con.close()
         os.remove(tmp_db)
     print("ALL VERIFICATION CHECKS PASSED!")
@@ -3654,6 +3772,7 @@ def main():
         *build_tfr.build_all_tfr(
             CACHE_DIR, MAX_CHAPS, expand_ranges_with_fragments, write_module, fmt_heading, link_scripture_refs
         ),
+        build_haydock_apoc(),
     ]
     registry = {
         "url": f"{BASE_RAW}/reformed.registry.json",
