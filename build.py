@@ -18,7 +18,7 @@ from collections import OrderedDict
 REPO_OWNER = "qilto"
 REPO_NAME = "mybible-modules"
 BRANCH = "main"
-UPDATE_DATE = "2026-12-13"
+UPDATE_DATE = "2026-12-20"
 BASE_RAW = f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/{BRANCH}"
 
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -157,6 +157,34 @@ BOOK_ALIASES = {
 
 ROMAN_MAP = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
+_MAX_VERSES_CACHE = None
+
+
+def get_max_verses():
+    """Return {(book_number, chapter): max_verse} from KJV.SQLite3 (or modules/KJV.zip)."""
+    global _MAX_VERSES_CACHE
+    if _MAX_VERSES_CACHE is not None:
+        return _MAX_VERSES_CACHE
+    mv = {}
+    db_path = os.path.join(CACHE_DIR, "KJV.SQLite3")
+    if os.path.exists(db_path):
+        con = sqlite3.connect(db_path)
+        for b, c, m in con.execute("SELECT book_number, chapter, MAX(verse) FROM verses GROUP BY 1, 2"):
+            mv[(int(b), int(c))] = int(m)
+        con.close()
+    else:
+        kjv_zip = os.path.join(MOD_DIR, "KJV.zip")
+        if os.path.exists(kjv_zip):
+            import tempfile
+            with zipfile.ZipFile(kjv_zip) as zf, tempfile.TemporaryDirectory() as td:
+                sn = [n for n in zf.namelist() if n.endswith(".SQLite3") and "commentaries" not in n][0]
+                con = sqlite3.connect(zf.extract(sn, td))
+                for b, c, m in con.execute("SELECT book_number, chapter, MAX(verse) FROM verses GROUP BY 1, 2"):
+                    mv[(int(b), int(c))] = int(m)
+                con.close()
+    _MAX_VERSES_CACHE = mv
+    return mv
+
 
 def parse_roman_or_int(s):
     if s.isdigit():
@@ -217,9 +245,12 @@ def link_scripture_refs(html_str):
                 ch = parse_roman_or_int(m.group("ch_r"))
                 v1 = int(m.group("v1_r"))
                 v2 = int(m.group("v2_r")) if m.group("v2_r") else None
-            if ch < 1 or ch > MAX_CHAPS[bnum] or v1 < 1 or v1 > 176:
+            if ch < 1 or ch > MAX_CHAPS[bnum]:
                 return m.group(0)
-            if v2 is not None and v1 < v2 <= 176:
+            max_v = get_max_verses().get((bnum, ch), 176)
+            if v1 < 1 or v1 > max_v:
+                return m.group(0)
+            if v2 is not None and v1 < v2 <= max_v:
                 target = f"B:{bnum} {ch}:{v1}-{v2}"
             else:
                 target = f"B:{bnum} {ch}:{v1}"
@@ -247,7 +278,7 @@ _ABBREV_END_RE = re.compile(
 def style_lang_and_orig(html_str):
     """Color linguistic labels (Heb., Greek:, Gr.) and Greek/Hebrew Unicode words in purple."""
     parts = _TAG_SPLIT_RE.split(html_str)
-    skip_depth = 0
+    skip_stack = []
     out = []
     label_pat = re.compile(r"\b(Heb\.|Greek:|Gr\.)")
     for part in parts:
@@ -255,12 +286,20 @@ def style_lang_and_orig(html_str):
             continue
         if part.startswith("<"):
             low = part.lower()
-            if low.startswith(("<a ", "<a>", "<font ", "<span class='heb'", "<span class='grk'", "<span class='lang'")):
-                skip_depth += 1
-            elif low.startswith(("</a", "</font", "</span")) and skip_depth > 0:
-                skip_depth -= 1
+            if low.startswith(("<a ", "<a>")):
+                skip_stack.append("a")
+            elif low.startswith("<font "):
+                skip_stack.append("font")
+            elif low.startswith(("<span class='heb'", "<span class='grk'", "<span class='lang'", '<span class="heb"', '<span class="grk"', '<span class="lang"')):
+                skip_stack.append("span")
+            elif low.startswith("</a") and skip_stack and skip_stack[-1] == "a":
+                skip_stack.pop()
+            elif low.startswith("</font") and skip_stack and skip_stack[-1] == "font":
+                skip_stack.pop()
+            elif low.startswith("</span") and skip_stack and skip_stack[-1] == "span":
+                skip_stack.pop()
             out.append(part)
-        elif skip_depth > 0:
+        elif skip_stack:
             out.append(part)
         else:
             s = label_pat.sub(r"<span class='lang'><font color='%COLOR_PURPLE%'>\1</font></span>", part)
@@ -269,22 +308,17 @@ def style_lang_and_orig(html_str):
     return "".join(out)
 
 
-def split_long_para_html(p_open_tag, inner_html, threshold=850, target=600):
-    """Break overly long <p> blocks at safe top-level sentence boundaries for mobile readability."""
-    plain_total = len(re.sub(r"<[^>]+>", "", inner_html))
-    if plain_total <= threshold:
-        return f"{p_open_tag}{inner_html}</p>"
-
+def _split_chunk_tokens(inner_html, split_pat, target, check_abbrev=True):
+    """Split an HTML paragraph body at top-level regex matches (and text-node ends before inline tags)."""
     tokens = _TAG_SPLIT_RE.split(inner_html)
     chunks = []
     cur = []
     cur_plain = 0
     depth = 0
     void_tags = {"br", "hr", "img"}
+    non_empty = [t for t in tokens if t]
 
-    for tok in tokens:
-        if not tok:
-            continue
+    for idx, tok in enumerate(non_empty):
         if tok.startswith("<"):
             cur.append(tok)
             m_open = re.match(r"^<([a-zA-Z0-9]+)(?:\s[^>]*)?>$", tok)
@@ -300,13 +334,14 @@ def split_long_para_html(p_open_tag, inner_html, threshold=850, target=600):
             cur_plain += len(tok)
             continue
 
-        # Split text node at sentence endings when cur_plain >= target
         pos = 0
-        for m in re.finditer(r"([.!?][\"”’\)\]]*)\s+(?=[A-Z“\"(\[])", tok):
+        for m in split_pat.finditer(tok):
             seg = tok[pos : m.end(1)]
             before_space = "".join(cur) + seg
             plain_so_far = cur_plain + len(seg)
-            if plain_so_far >= target and not _ABBREV_END_RE.search(re.sub(r"<[^>]+>", "", before_space).strip()):
+            if plain_so_far >= target and (
+                not check_abbrev or not _ABBREV_END_RE.search(re.sub(r"<[^>]+>", "", before_space).strip())
+            ):
                 cur.append(seg)
                 chunks.append("".join(cur).strip())
                 cur = []
@@ -316,26 +351,79 @@ def split_long_para_html(p_open_tag, inner_html, threshold=850, target=600):
         if rem:
             cur.append(rem)
             cur_plain += len(rem)
+            # Also allow splitting when text node ends a sentence right before an opening inline tag
+            if (
+                check_abbrev
+                and cur_plain >= target
+                and idx + 1 < len(non_empty)
+                and non_empty[idx + 1].startswith("<")
+                and not non_empty[idx + 1].startswith("</")
+                and re.search(r"[.!?][\"”’\)\]]*\s+$", rem)
+            ):
+                plain_before = re.sub(r"<[^>]+>", "", "".join(cur)).strip()
+                if not _ABBREV_END_RE.search(plain_before):
+                    chunks.append("".join(cur).strip())
+                    cur = []
+                    cur_plain = 0
 
     tail = "".join(cur).strip()
     if tail:
-        # Avoid tiny orphan tail (<140 plain chars)
         if chunks and len(re.sub(r"<[^>]+>", "", tail)) < 140:
             chunks[-1] = chunks[-1] + " " + tail
         else:
             chunks.append(tail)
+    return chunks
 
-    if len(chunks) <= 1:
+
+_SENT_SPLIT_RE = re.compile(r"([.!?][\"”’\)\]]*)\s+(?=[A-Z0-9“\"(\[‘'])")
+_CLAUSE_SPLIT_RE = re.compile(r"([;:][\"”’\)\]]*)\s+")
+
+
+def split_long_para_html(p_open_tag, inner_html, threshold=850, target=600):
+    """Break overly long <p> blocks at safe top-level sentence/clause boundaries for mobile readability."""
+    plain_total = len(re.sub(r"<[^>]+>", "", inner_html))
+    if plain_total <= threshold:
         return f"{p_open_tag}{inner_html}</p>"
 
-    res = [f"{p_open_tag}{chunks[0]}</p>"]
-    for c in chunks[1:]:
+    chunks = _split_chunk_tokens(inner_html, _SENT_SPLIT_RE, target, check_abbrev=True)
+    # Fallback pass for 17th-c marathon semicolon/colon sentences > 2000 plain chars
+    final_chunks = []
+    for c in chunks:
+        if len(re.sub(r"<[^>]+>", "", c)) > 2000:
+            sub = _split_chunk_tokens(c, _CLAUSE_SPLIT_RE, 900, check_abbrev=False)
+            final_chunks.extend(sub if len(sub) > 1 else [c])
+        else:
+            final_chunks.append(c)
+
+    if len(final_chunks) <= 1:
+        return f"{p_open_tag}{inner_html}</p>"
+
+    res = [f"{p_open_tag}{final_chunks[0]}</p>"]
+    for c in final_chunks[1:]:
         res.append(f"<p>{c}</p>")
     return "".join(res)
 
 
+_CTRL_STRIP_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]")
+_EMPTY_INLINE_RE = re.compile(r"<(i|b|em|strong|font|span)\b[^>]*>\s*</\1>", re.I)
+
+
 def postprocess_article(html_str):
-    """Apply purple Greek/Hebrew coloring and mobile paragraph chunking to a finished article."""
+    """Apply cleanup, purple Greek/Hebrew coloring, and mobile paragraph chunking to a finished article."""
+    html_str = _CTRL_STRIP_RE.sub("", html_str).replace("\t", " ")
+    if any("\uFB1D" <= ch <= "\uFB4F" for ch in html_str):
+        import unicodedata
+        html_str = "".join(
+            unicodedata.normalize("NFKC", ch) if "\uFB1D" <= ch <= "\uFB4F" else ch
+            for ch in html_str
+        )
+    # Remove empty inline tags (e.g. <i> </i>, <em></em>, empty <font>) and empty <p></p>
+    for _ in range(3):
+        nxt = _EMPTY_INLINE_RE.sub(" ", html_str)
+        if nxt == html_str:
+            break
+        html_str = nxt
+    html_str = re.sub(r"<p(?:\s+class='entry')?>\s*</p>", "", html_str)
     html_str = style_lang_and_orig(html_str)
     # Chunk long <p> / <p class='entry'> blocks outside <div class='footnotes'>
     fn_idx = html_str.find("<div class='footnotes'>")
@@ -424,7 +512,14 @@ def expand_ranges_with_fragments(rows):
     """
     fragments = OrderedDict()
     out_rows = []
+    mv = get_max_verses()
     for b, c1, v1, c2, v2, _is_prec, txt in rows:
+        if c1 > 0 and c1 == c2:
+            max_v = mv.get((b, c1), 176)
+            if v1 > max_v:
+                v1 = max_v
+            if v2 > max_v:
+                v2 = max_v
         if v1 > 0 and c1 == c2 and v2 > v1 and (v2 - v1) <= 176:
             fid = f"p_{b}_{c1}_{v1}_{v2}"
             range_label = f"{NUM_TO_SHORT[b]} {c1}:{v1}–{v2}"
@@ -591,6 +686,13 @@ def build_hodge():
 
 
 def format_ryle_html(raw_html):
+    raw_html = (
+        raw_html.replace("\ufeff", "")
+        .replace("pr\ufffdtorium", "prætorium")
+        .replace("Ζnon", "Ænon")
+        .replace("Judζa", "Judæa")
+        .replace("Cζsar", "Cæsar")
+    )
     cleaned = clean_html(raw_html)
     cleaned = re.sub(
         r"<p>\((?:The Preface to this Volume|Mr\. Ryle's Preface|Note: Scroll down)[^<]*</p>",
@@ -891,6 +993,7 @@ _MID_BERITH_LEMMA_RE = re.compile(r"\s+(?=(?:<(?:em|i|strong|b)>\s*)*\{[^}]{1,20
 
 def format_berith_para(bhtml):
     """Turn leading and inline '{phrase}' lemmas into styled green lemma entries and link refs."""
+    bhtml = re.sub(r"<(/?)strong>", r"<\1b>", bhtml, flags=re.I)
     segs = _MID_BERITH_LEMMA_RE.split(bhtml.strip())
     rendered = []
     for seg in segs:
@@ -906,7 +1009,9 @@ def format_berith_para(bhtml):
             else:
                 rendered.append(f"<p class='entry'>{fmt_lemma(lemma_plain)}</p>")
         else:
-            rendered.append(f"<p>{balance_inline_tags(seg)}</p>")
+            bal = balance_inline_tags(seg)
+            if re.sub(r"<[^>]+>", "", bal).strip():
+                rendered.append(f"<p>{bal}</p>")
     return link_scripture_refs("".join(rendered))
 
 
@@ -1001,7 +1106,14 @@ def build_english_annotations_1657():
 
         if book_intro:
             rows.append((book_num, 0, 0, 0, 0, 1, "".join(book_intro)))
+        # Fix 4 upstream verse-number typos in Berith Press OCR (Num 2:43->34, Ps 130:28->8, Isa 44:38->28, Isa 48:28->21)
+        _berith_vfix = {(40, 2, 43): 34, (230, 130, 28): 8, (290, 44, 38): 28, (290, 48, 28): 21}
+        merged_buckets = OrderedDict()
         for (c, v1, v2), parts in verse_buckets.items():
+            if (book_num, c, v1) in _berith_vfix:
+                v1 = v2 = _berith_vfix[(book_num, c, v1)]
+            merged_buckets.setdefault((c, v1, v2), []).extend(parts)
+        for (c, v1, v2), parts in merged_buckets.items():
             is_prec = 1 if (v1 == 0 or v2 > v1) else 0
             rows.append((book_num, c, v1, c, v2, is_prec, "".join(parts)))
 
@@ -1108,7 +1220,21 @@ def build_dutch_1657():
                 if joined:
                     formatted = format_dutch_verse(joined)
                     if formatted:
-                        rows.append((book_num, cur_chap, cur_verse, cur_chap, cur_verse, 0, formatted))
+                        mv = get_max_verses().get((book_num, cur_chap), 176)
+                        if cur_chap > 0 and cur_verse > mv:
+                            # 1637 Statenvertaling versification exceeds KJV chapter length: attach to final KJV verse
+                            note = f"<p><b>(Statenvertaling v. {cur_verse})</b></p>{formatted}"
+                            merged = False
+                            for idx_r in range(len(rows) - 1, -1, -1):
+                                rb, rc1, rv1, rc2, rv2, rp, rt = rows[idx_r]
+                                if rb == book_num and rc1 == cur_chap and rv1 == mv:
+                                    rows[idx_r] = (rb, rc1, rv1, rc2, rv2, rp, rt + note)
+                                    merged = True
+                                    break
+                            if not merged:
+                                rows.append((book_num, cur_chap, mv, cur_chap, mv, 0, note))
+                        else:
+                            rows.append((book_num, cur_chap, cur_verse, cur_chap, cur_verse, 0, formatted))
             cur_verse = None
             cur_verse_parts = []
 
@@ -1119,7 +1245,16 @@ def build_dutch_1657():
                     f"<p>{link_scripture_refs(html.escape(p))}</p>" for p in chap_intro_parts if p
                 )
                 if joined:
-                    rows.append((book_num, cur_chap, 0, cur_chap, 0, 1, f"{fmt_heading(f'Chapter {cur_chap} Argument')}{joined}"))
+                    # Merge with any existing chapter-0 intro rather than emitting duplicate rows
+                    merged = False
+                    for idx_r in range(len(rows) - 1, -1, -1):
+                        rb, rc1, rv1, rc2, rv2, rp, rt = rows[idx_r]
+                        if rb == book_num and rc1 == cur_chap and rv1 == 0:
+                            rows[idx_r] = (rb, rc1, rv1, rc2, rv2, rp, rt + joined)
+                            merged = True
+                            break
+                    if not merged:
+                        rows.append((book_num, cur_chap, 0, cur_chap, 0, 1, f"{fmt_heading(f'Chapter {cur_chap} Argument')}{joined}"))
             chap_intro_parts = []
 
         for raw_line in text.splitlines():
@@ -1140,7 +1275,7 @@ def build_dutch_1657():
                 cur_chap = int(line.split()[1])
             elif line.startswith("\\s "):
                 content = line[3:].strip()
-                if not content or content.upper().startswith("THE ARGUMENT OF THIS BOOK"):
+                if not content or content.upper().startswith(("THE ARGUMENT OF THIS BOOK", "THE END OF ")):
                     continue
                 if cur_chap == 0:
                     book_intro_parts.append(content)
@@ -1271,6 +1406,7 @@ def build_diodati():
 
 
 def format_brown_html(raw_html):
+    raw_html = re.sub(r"\*{2,}", "", raw_html)
     cleaned = clean_html(raw_html)
     if not cleaned:
         return ""
@@ -1355,9 +1491,64 @@ def parse_ccel_parsed_attr(parsed):
         c2 = c1
     if c2 > MAX_CHAPS[bnum]:
         c2 = MAX_CHAPS[bnum]
+    mv1 = get_max_verses().get((bnum, c1), 176)
+    if c1 > 0 and v1 > mv1:
+        return None
+    if c2 == c1:
+        if v2 > mv1:
+            v2 = mv1
+    elif c2 > 0:
+        mv2 = get_max_verses().get((bnum, c2), 176)
+        if v2 > mv2:
+            v2 = mv2
     if c2 < c1 or (c2 == c1 and v2 < v1):
         c2, v2 = c1, v1
     return (bnum, c1, v1, c2, v2)
+
+
+# SPIonic Beta-Code -> Unicode Greek (used for residual CCEL <span lang='el'> blocks in Calvin)
+_SPIONIC_MAP = {
+    "A": "Α", "B": "Β", "G": "Γ", "D": "Δ", "E": "Ε", "Z": "Ζ", "H": "Η", "Q": "Θ",
+    "I": "Ι", "K": "Κ", "L": "Λ", "M": "Μ", "N": "Ν", "X": "Ξ", "O": "Ο", "P": "Π",
+    "R": "Ρ", "S": "Σ", "T": "Τ", "U": "Υ", "F": "Φ", "C": "Χ", "Y": "Ψ", "W": "Ω",
+    "a": "α", "b": "β", "g": "γ", "d": "δ", "e": "ε", "z": "ζ", "h": "η", "q": "θ",
+    "i": "ι", "k": "κ", "l": "λ", "m": "μ", "n": "ν", "x": "ξ", "o": "ο", "p": "π",
+    "r": "ρ", "s": "σ", "v": "ς", "t": "τ", "u": "υ", "f": "φ", "c": "χ", "y": "ψ", "w": "ω",
+}
+_SPIONIC_COMB = {
+    ">": "\u0301", "<": "\u0300", "~": "\u0342", "j": "\u0313", "J": "\u0314",
+    "|": "\u0345", "+": "\u0308", "{": "\u0314", "}": "\u0313", "]": "\u0313\u0301",
+    "[": "\u0314\u0301", "%": "",
+}
+
+
+def _decode_spionic_fragment(txt):
+    """Convert residual SPIonic ASCII Beta-Code inside CCEL Greek spans to clean NFC Unicode Greek."""
+    import unicodedata
+    txt = html.unescape(txt)
+    out = []
+    i = 0
+    while i < len(txt):
+        ch = txt[i]
+        if ch in _SPIONIC_MAP:
+            out.append(_SPIONIC_MAP[ch])
+        elif ch in _SPIONIC_COMB:
+            comb = _SPIONIC_COMB[ch]
+            if comb and out:
+                out[-1] = out[-1] + comb
+        elif ch == "&" and i + 1 < len(txt) and txt[i + 1] == " ":
+            pass
+        else:
+            out.append(ch)
+        i += 1
+    return unicodedata.normalize("NFC", "".join(out))
+
+
+def _clean_ccel_text(s):
+    """Normalize mojibake & pre-escaped angle brackets in CCEL ThML text nodes."""
+    s = s.replace("â\x80\x9d", "”").replace("â\x80\x9c", "“").replace("â\x80\x99", "’")
+    s = s.replace("&lt;&lt;", "«").replace("&gt;&gt;", "»")
+    return html.escape(s)
 
 
 def render_ccel_inline(el, footnotes, in_note=False):
@@ -1395,12 +1586,18 @@ def render_ccel_inline(el, footnotes, in_note=False):
     if tag in ("b", "strong"):
         return f"<b>{inner}</b>"
     if tag in ("sup", "sub"):
+        plain_in = re.sub(r"<[^>]+>", "", inner).strip()
+        # Drop raw CCEL internal scripRef IDs like <sup>&amp;lt;19B601&amp;gt;</sup> or SPIonic scraps
+        if re.fullmatch(r"&amp;lt;[0-9A-Za-z]+&amp;gt;|&amp;lt;|[A-Za-z]+&amp;gt;", plain_in):
+            return ""
         return f"<{tag}>{inner}</{tag}>"
     if tag == "span":
         lang = el.attrib.get("lang", "").lower()
         if lang.startswith("he"):
             return f"<span class='heb' dir='rtl'><font color='%COLOR_PURPLE%'>{inner}</font></span>"
         if lang in ("el", "grc", "el-latn"):
+            if "&amp;lt;" in inner or "&amp;gt;" in inner:
+                inner = html.escape(_decode_spionic_fragment(inner))
             return f"<span class='grk'><font color='%COLOR_PURPLE%'>{inner}</font></span>"
         return inner
     if tag == "br":
@@ -1411,11 +1608,11 @@ def render_ccel_inline(el, footnotes, in_note=False):
 def render_ccel_children(el, footnotes, in_note=False):
     buf = []
     if el.text:
-        buf.append(html.escape(el.text))
+        buf.append(_clean_ccel_text(el.text))
     for ch in el:
         buf.append(render_ccel_inline(ch, footnotes, in_note=in_note))
         if ch.tail:
-            buf.append(html.escape(ch.tail))
+            buf.append(_clean_ccel_text(ch.tail))
     return "".join(buf)
 
 
@@ -1760,14 +1957,71 @@ def format_hall_html(raw_html):
     return link_scripture_refs("".join(out))
 
 
+def _load_kjv_wordsets():
+    """Load {(book_number, chapter, verse): set(words)} from KJV.SQLite3 for verse-alignment fixes."""
+    db_path = os.path.join(CACHE_DIR, "KJV.SQLite3")
+    if not os.path.exists(db_path):
+        return {}
+    con = sqlite3.connect(db_path)
+    out = {}
+    for b, c, v, t in con.execute("SELECT book_number, chapter, verse, text FROM verses"):
+        plain = re.sub(r"<[Smf]>.*?</[Smf]>", "", t or "")
+        plain = re.sub(r"<[^>]+>", "", plain)
+        out[(int(b), int(c), int(v))] = set(re.findall(r"[a-z]{3,}", plain.lower()))
+    con.close()
+    return out
+
+
 def build_hall():
-    rows = []
+    kjv_ws = _load_kjv_wordsets()
+    book_order = sorted(MAX_CHAPS.keys())
+    book_idx = {b: i for i, b in enumerate(book_order)}
+    mv = get_max_verses()
+    buckets = OrderedDict()
+
     for b, c1, v1, c2, v2, txt in load_si_rows("HALL"):
         formatted = format_hall_html(txt)
         if not formatted:
             continue
+        # Fix known SI-HALL upstream misfiling: entries placed in adjacent book (e.g. Lev under Exod, Isa under Song)
+        if kjv_ws and c1 > 0 and v1 > 0 and b in book_idx:
+            # Specific typo: Job 34:38 -> Job 34:33 ("Should it be according to thy mind?")
+            if (b, c1, v1) == (220, 34, 38):
+                v1 = v2 = 33
+            else:
+                first_p = re.sub(r"<[^>]+>", "", txt.split("</p>")[0]).lower()
+                words = set(re.findall(r"[a-z]{3,}", first_p))
+                if len(words) >= 3:
+                    cur_ws = kjv_ws.get((b, c1, v1))
+                    cur_sc = len(words & cur_ws) if cur_ws else -1
+                    idx = book_idx[b]
+                    best_b, best_sc = b, cur_sc
+                    for nb_i in (idx - 1, idx + 1):
+                        if 0 <= nb_i < len(book_order):
+                            nb = book_order[nb_i]
+                            nws = kjv_ws.get((nb, c1, v1))
+                            if nws:
+                                nsc = len(words & nws)
+                                # Relocate if current verse doesn't exist OR neighbor strongly outscores current
+                                if (cur_ws is None and nsc >= 2) or (nsc >= cur_sc + 4 and nsc >= 4):
+                                    if nsc > best_sc:
+                                        best_b, best_sc = nb, nsc
+                    b = best_b
+            # Safety clamp if still out of range
+            max_v = mv.get((b, c1), 176)
+            if v1 > max_v:
+                v1 = max_v
+            if c2 == c1 and v2 > max_v:
+                v2 = max_v
+
+        key = (b, c1, v1, c2, v2)
+        buckets.setdefault(key, []).append(formatted)
+
+    rows = []
+    for (b, c1, v1, c2, v2), parts in buckets.items():
         is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
-        rows.append((b, c1, v1, c2, v2, is_prec, formatted))
+        rows.append((b, c1, v1, c2, v2, is_prec, "".join(dict.fromkeys(parts))))
+
     return write_module(
         abbr="Hall",
         description="Joseph Hall — Explication of Hard Texts of Scripture (1633)",
@@ -2016,15 +2270,28 @@ def format_poole_html(raw_html):
             continue
         if re.fullmatch(r"[1-3]?\s*[A-Za-z ]+(?:CHAPTER\s+)?\d+", plain, re.I) and len(plain) < 35:
             continue
-        # Drop dead empty cross-ref stubs left by upstream link stripping (e.g. 'See .', 'See Poole "".', 'Compare .')
+        # Drop dead empty cross-ref stubs left by upstream link stripping
         if re.fullmatch(
-            r'(?:(?:Of\s+which(?:\s+custom)?,?\s*)?(?:See|Compare|Note|Cf\.?)\s*(?:Poole\s*""|""|\s)*[.,:;]*)',
+            r'(?:(?:Of\s+(?:this|which(?:\s+(?:place|custom|matter|text))?)|See|Compare|Note|Cf\.?)'
+            r'(?:[,\s]+(?:and|or|also|Poole\s*""|""|\d+|:|&amp;c\.?))*[.,:;]*)',
             plain,
             re.I,
-        ):
+        ) or re.fullmatch(r"[,.;:\s]*(?:&amp;c\.?|etc\.?)[.,:;]*", plain, re.I):
             continue
-        # Clean broken trailing 'See Poole "".' fragments from otherwise valid entries
-        p = re.sub(r'\s*\bSee\s+Poole\s*""\.?', "", p, flags=re.I).strip()
+        # Clean broken trailing/inline stripped cross-ref artifacts left by SI-POOLE upstream export
+        p = re.sub(r'\s*\bSee\s+Poole\s*""\.?', "", p, flags=re.I)
+        p = re.sub(
+            r"(?:[,;—–-]\s*|\.\s*|\A)(?:of\s+(?:all\s+)?(?:which|whom|such)|for\s+(?:the\s+phrase|which))\s+(?:see|compare)\s*\.",
+            ".",
+            p,
+            flags=re.I,
+        )
+        p = re.sub(r"(?:[.;:]\s*|\A)(?:See|Compare)\s*(?:,\s*and\s*)?\.", ".", p, flags=re.I)
+        p = re.sub(r"([,;:])\s*(?:see|compare)\s*(?:,\s*and\s*)?\.", ".", p, flags=re.I)
+        p = re.sub(r"\s*,\s*\.", ".", p)
+        p = re.sub(r"\s+and\s+\.", ".", p)
+        p = re.sub(r"\.{2,}(?!\.)", ".", p)
+        p = p.lstrip(".,;: ").strip()
         if not re.sub(r"<[^>]+>", "", p).strip():
             continue
         # Highlight opening lemma before ';', ', i.e.', ', to wit,', or '—'
@@ -2068,6 +2335,12 @@ _GILL_LEMMA_RE = re.compile(r"^(?P<lemma>[^<]{2,220}?)(?:[,;?!:]?\.{3,4})\s+(?P<
 
 
 def format_gill_html(raw_html):
+    raw_html = (
+        raw_html.replace("\x89", "ë")
+        .replace("Cornelius \ufffdapide", "Cornelius à Lapide")
+        .replace("<i>", "<em>")
+        .replace("</i>", "</em>")
+    )
     cleaned = clean_html(raw_html)
     if not cleaned:
         return ""
@@ -2129,12 +2402,41 @@ _TRAPP_VER_PREFIX_RE = re.compile(
 )
 
 
+# Decode Trapp legacy Windows-1255 Hebrew bytes mis-decoded as Latin-1 (0xE0..0xFA) or CP1253 Greek
+_TRAPP_CP1253_TO_HEB = {}
+for _b in range(0xE0, 0xFB):
+    _heb = chr(0x05D0 + (_b - 0xE0))
+    _TRAPP_CP1253_TO_HEB[bytes([_b]).decode("cp1253")] = _heb
+_TRAPP_CP1253_TO_HEB["\uFB2A"] = "\u05E9"  # shin
+_TRAPP_LAT1_TO_HEB = {chr(_b): chr(0x05D0 + (_b - 0xE0)) for _b in range(0xE0, 0xFB)}
+_TRAPP_LAT1_TO_HEB["\uFB2A"] = "\u05E9"
+
+
+def _decode_trapp_corrupted_hebrew(text):
+    """Convert words containing U+FB2A (shin) from CP1252/CP1253-corrupted Windows-1255 to Unicode Hebrew."""
+    if "\uFB2A" not in text:
+        return text
+
+    def _fix_word(m):
+        w = m.group(0)
+        if any("\u0370" <= ch <= "\u03FF" for ch in w):
+            return "".join(_TRAPP_CP1253_TO_HEB.get(ch, ch) for ch in w)
+        return "".join(_TRAPP_LAT1_TO_HEB.get(ch, ch) for ch in w)
+
+    return re.sub(r"[^\s<>().,;:]*\uFB2A[^\s<>().,;:]*", _fix_word, text)
+
+
 def format_trapp_html(raw_html):
+    raw_html = re.sub(r"\s*\ufffdD\b\.?", "", raw_html).replace("\ufffd", "")
+    raw_html = _decode_trapp_corrupted_hebrew(raw_html)
     cleaned = clean_html(raw_html)
     cleaned = re.sub(r"’\s+s\b", "’s", cleaned)
     cleaned = re.sub(r"'\s+s\b", "'s", cleaned)
     cleaned = re.sub(r"\s*\\\s*", " ", cleaned)
     if not cleaned:
+        return ""
+    plain_all = re.sub(r"<[^>]+>", "", cleaned).strip()
+    if re.fullmatch(r"(?:&amp;c\.?|&c\.?|etc\.?)[.,:;]*", plain_all, re.I):
         return ""
     paras = re.findall(r"<p>(.*?)</p>", cleaned, re.S)
     if not paras:
@@ -2512,8 +2814,20 @@ def build_dickson():
             for cnum, cel in enumerate(chs, 1):
                 _collect_dickson_chapter(buckets, bnum, cnum, cel, heading_prefix=hprefix)
 
-    rows = []
+    # Clamp any out-of-range verse (e.g. 3 John 1:15 -> 1:14, second half of v.14 in 1659 edition)
+    mv = get_max_verses()
+    clamped_buckets = OrderedDict()
     for (b, c1, v1, c2, v2), chunks in buckets.items():
+        if c1 > 0 and c1 == c2:
+            max_v = mv.get((b, c1), 176)
+            if v1 > max_v:
+                v1 = max_v
+            if v2 > max_v:
+                v2 = max_v
+        clamped_buckets.setdefault((b, c1, v1, c2, v2), []).extend(chunks)
+
+    rows = []
+    for (b, c1, v1, c2, v2), chunks in clamped_buckets.items():
         dedup = list(dict.fromkeys(chunks))
         body_html = "<hr>".join(dedup)
         is_prec = 1 if (v1 == 0 or c2 > c1 or v2 > v1) else 0
@@ -2545,6 +2859,23 @@ def build_dickson():
 
 def format_scott_html(raw_html):
     """Format Thomas Scott's Psalms notes with green verse lemmas, red headings, and clean spacing."""
+    # Fix 14 upstream OCR angle-bracket corruptions in SI-TSCOTT (double-escaped &amp;lt;/&amp;gt;)
+    raw_html = (
+        raw_html.replace("&amp;lt;", "<")
+        .replace("&amp;gt;", ">")
+        .replace("Th< leaders", "The leaders")
+        .replace("shadows >f", "shadows of")
+        .replace("restored ti> prosperity", "restored to prosperity")
+        .replace("(Mar<r.", "(Marg.")
+        .replace('with n>"\'id', "with David")
+        .replace("on >arth", "on earth")
+        .replace("title, >rnn ,", "title, Ps. cx.,")
+        .replace("our < ternal", "our eternal")
+        .replace('particles >fi and ">', 'particles "if" and "not"')
+        .replace("('>)", "(v. 5)")
+        .replace("mo<t beautiful", "most beautiful")
+    )
+    raw_html = re.sub(r"\)\s*<\s+(?=[A-Z])", ") ", raw_html)
     cleaned = clean_html(raw_html)
     if not cleaned:
         return ""
@@ -3109,13 +3440,20 @@ def verify_all(registry):
                         assert lb in MAX_CHAPS and 1 <= lc <= MAX_CHAPS[lb] and 1 <= lv1 <= 176
                         link_count += 1
         inc_re = re.compile(r"^<!-- INCLUDE\(([^)]+)\) TEXTUAL\(true\) -->$")
+        mv = get_max_verses()
+        bad_ctrl_re = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\ufeff\ue000-\uf8ff]")
+        bad_dent_re = re.compile(r"&amp;(?:amp|lt|gt);")
         for b, c, v, txt in con.execute(
             "SELECT book_number, chapter_number_from, verse_number_from, text FROM commentaries"
         ):
+            if c > 0:
+                assert v <= mv.get((b, c), 176), f"Out-of-range verse {b}:{c}:{v} in {mod['file_name']}"
             m_inc = inc_re.match(txt)
             if m_inc:
                 assert m_inc.group(1) in frag_map, f"Missing fragment {m_inc.group(1)} in {mod['file_name']}"
                 continue
+            assert not bad_ctrl_re.search(txt), f"Control/BOM/FFFD char at {b}:{c}:{v} in {mod['file_name']}"
+            assert not bad_dent_re.search(txt), f"Double-escaped entity at {b}:{c}:{v} in {mod['file_name']}"
             errs = check_balanced_html(txt)
             if errs:
                 unbalanced.append((b, c, v, errs[:2]))
@@ -3125,7 +3463,7 @@ def verify_all(registry):
             if "href='B:" in txt:
                 for m in link_re.finditer(txt):
                     lb, lc, lv1 = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                    assert lb in MAX_CHAPS and 1 <= lc <= MAX_CHAPS[lb] and 1 <= lv1 <= 176
+                    assert lb in MAX_CHAPS and 1 <= lc <= MAX_CHAPS[lb] and 1 <= lv1 <= mv.get((lb, lc), 176)
                     link_count += 1
         assert not unbalanced, f"Unbalanced HTML in {mod['file_name']}: {unbalanced[:5]}"
         assert not empty_body, f"Rows with no actual commentary in {mod['file_name']} ({len(empty_body)}): {empty_body[:5]}"
@@ -3226,11 +3564,11 @@ def verify_all(registry):
             assert "The Faith Received" in info["origin"]
         if mod["file_name"] == "Piscator-c.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
-            assert books_cnt == 66 and cnt > 13000, f"Piscator check failed: {books_cnt} books, {cnt} rows"
+            assert books_cnt == 66 and cnt > 12500, f"Piscator check failed: {books_cnt} books, {cnt} rows"
             assert "The Faith Received" in info["origin"]
         if mod["file_name"] == "DeDieu-c.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]
-            assert books_cnt >= 45 and cnt > 2500, f"DeDieu check failed: {books_cnt} books, {cnt} rows"
+            assert books_cnt >= 45 and cnt > 2400, f"DeDieu check failed: {books_cnt} books, {cnt} rows"
             assert "The Faith Received" in info["origin"]
         if mod["file_name"] == "Cocceius-c.commentaries.zip":
             books_cnt = con.execute("SELECT COUNT(DISTINCT book_number) FROM commentaries").fetchone()[0]

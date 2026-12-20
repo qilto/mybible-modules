@@ -18,7 +18,7 @@ TFR_ATTR = (
     "included with permission."
 )
 
-UPDATE_DATE_TFR = "2026-12-18"
+UPDATE_DATE_TFR = "2026-12-20"
 
 ROMAN_VALS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
@@ -237,17 +237,68 @@ for _cp in range(0x0816, 0x083F):
 
 # OCR hallucination loop in De Dieu (e.g. Luke 11:42-53: "ﭐנּﭐﭐﭐ ﭐנּﭐﭐﭐ")
 _OCR_ALEF_LOOP_RE = re.compile(r"(?:[\uFB50-\uFBFF][\u0590-\u05FF\uFB50-\uFBFF\s]*){2,}")
+_TFR_CTRL_PUA_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff\ue000-\uf8ff]")
+_TFR_OCR_CHAR_MAP = str.maketrans({
+    "\u0474": "V",      # Cyrillic Izhitsa Ѵ -> V
+    "\u0475": "v",      # Cyrillic izhitsa ѵ -> v
+    "\u0470": "Ps",     # Cyrillic Psi Ѱ -> Ps
+    "\u0471": "ps",
+    "\u0473": "θ",      # Cyrillic fita ѳ -> Greek theta
+    "\u0472": "Θ",
+    "\u0431": "6",      # Cyrillic б -> 6 (footnote/verse numeral in PooleSyn)
+    "\u043c": "μ",      # Cyrillic м -> Greek μ (DeDieu ἀτιм -> ἀτιμ)
+    "\u043e": "ο",      # Cyrillic о -> Greek ο (PooleSyn Πεπо -> Πεπο)
+    "\u0442": "τ",      # Cyrillic т -> Greek τ (PooleSyn тôтo -> τôтo)
+    "\u0482": "",       # Cyrillic thousands sign ҂
+    "\u0578": "n",      # Armenian ո -> n (Piscator)
+    "\u058f": "׳",      # Armenian Dram ֏ -> Hebrew geresh ׳ (PooleSyn וגו֏)
+})
+_AI_LOOP_RE = re.compile(r"((?:,\s+|\s+)[^\s.,;!?]{2,}(?:[^\n]{4,100}?))\1{3,}")
+_SUP_TRANS = str.maketrans("abcdefghijklmnopqrstuvwxyz0123456789", "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖᑫʳˢᵗᵘᵛʷˣʸᶻ⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+_TFR_MAX_VERSES = None
+
+
+def _get_max_verses():
+    global _TFR_MAX_VERSES
+    if _TFR_MAX_VERSES is None:
+        try:
+            import build as _b
+            _TFR_MAX_VERSES = _b.get_max_verses()
+        except Exception:
+            _TFR_MAX_VERSES = {}
+    return _TFR_MAX_VERSES
 
 
 def sanitize_tfr_scripts(text):
-    """Normalize TFR OCR script glitches (Phoenician/Imperial Aramaic/Samaritan/Fraktur/ﭐנּﭐ loops)."""
+    """Normalize TFR OCR script glitches (Phoenician/Aramaic/Samaritan/Fraktur/Cyrillic/PUA/DEL/raw HTML)."""
     if not text:
         return text
+    # Specific OCR foreign-word glitches verified in TFR sources
+    text = (
+        text.replace("butやま follow", "but follow")
+        .replace("τπ-выразити", "τπ-")
+        .replace("παῖダ", "παῖδα")
+        .replace("E продуктов,", "E.,")
+    )
+    # Collapse upstream AI translation repetition loops (e.g. Cocceius 44 KB repeating clause)
+    if len(text) > 1200:
+        text = _AI_LOOP_RE.sub(r"\1", text)
+    # Strip raw inline HTML tags embedded in TFR markdown (PooleSyn <span ...>, <sup>q</sup>)
+    text = re.sub(
+        r"<sup>([a-z0-9]{1,3})</sup>",
+        lambda m: m.group(1).translate(_SUP_TRANS),
+        text,
+        flags=re.I,
+    )
+    text = re.sub(r"</?span\b[^>]*>", "", text, flags=re.I)
+    text = _TFR_CTRL_PUA_RE.sub("", text)
     # Replace repeated ﭐנּﭐ OCR-garbage loops first
     if "\uFB50" in text:
         text = _OCR_ALEF_LOOP_RE.sub("[Syriac/Arabic text illegible] ", text)
     # Map Phoenician / Imperial Aramaic / Samaritan -> standard Hebrew square script
     text = text.translate(_SEMITIC_TO_HEB)
+    text = text.translate(_TFR_OCR_CHAR_MAP)
     # Normalize Mathematical Fraktur/Alnum (𝔤𝔢𝔥𝔢𝔫𝔫𝔞 -> gehenna) and Hebrew/Arabic Presentation Forms
     out = []
     for ch in text:
@@ -272,9 +323,11 @@ def md_inline_to_html(text):
     # Unescape any pre-existing HTML entities (e.g. &amp;c.) before escaping to prevent &amp;amp;
     text = html.unescape(text)
     s = html.escape(text, quote=False)
-    # Bold **...** then italic *...* (single-line, non-greedy, no crossing tags)
-    s = re.sub(r"\*\*([^\*\n]+?)\*\*", r"<b>\1</b>", s)
-    s = re.sub(r"(?<!\*)\*([^\*\n]+?)\*(?!\*)", r"<i>\1</i>", s)
+    # Bold **...** then italic *...* (single-line, non-greedy, bounded so stray footnote * never italicizes whole pages)
+    s = re.sub(r"\*\*([^\*\n]{1,300}?)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"(?<!\*)\*(?!\s)([^\*\n]{1,250}?)(?<!\s)\*(?!\*)", r"<i>\1</i>", s)
+    # Remove empty inline tags (e.g. <i> </i>)
+    s = re.sub(r"<([bi])>\s*</\1>", " ", s)
     # Clean stray unmatched asterisks only if standalone
     s = re.sub(r"\s+", " ", s).strip()
     return s
@@ -337,19 +390,67 @@ def _merge_lines_into_paras(lines):
     return paras
 
 
-def _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments):
+def _page_has_chap_heading(body_lines, target_c):
+    """Return True if body_lines already contains an explicit in-page chapter heading for target_c."""
+    prev_chap_word = False
+    for raw_ln in body_lines:
+        ls = raw_ln.strip()
+        if not ls:
+            continue
+        if prev_chap_word:
+            prev_chap_word = False
+            m_pc = re.match(r"^([IVXLCDM]+|\d{1,3})\b", ls)
+            if m_pc and parse_roman_or_int(m_pc.group(1)) == target_c:
+                return True
+        if re.fullmatch(r"(?:#{1,4}\s*)?(?:CHAPTER|CHAP\.?|CAP\.?)\.?", ls, re.I):
+            prev_chap_word = True
+            continue
+        if len(ls) < 100:
+            c = parse_chapter_heading(ls)
+            if c == target_c:
+                return True
+    return False
+
+
+_DEDIEU_STUB_RE = re.compile(
+    r"^(?:[IVXLCDM]+\.?|VERS?E?S?\.?(?:\s*\d+\.?)?|HAP\.?\s*[IVXLCDM]+\.?|"
+    r"S\.?\s*JOHN\.?\s*\*?|ch\.?|[IVXLCDM]+\.\*?\s*VERS?\.?)$",
+    re.I,
+)
+
+
+def _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments, drop_header_stubs=False):
     """Convert OrderedDict[(b, c, v1, v2) -> list[html]] into MyBible rows + fragments."""
     strip_non_body = re.compile(
         r"<div class='verse-text'>.*?</div>|<h4>.*?</h4>|<p><b><font color='%COLOR_RED%'>[^<]*</font></b></p>",
         re.S,
     )
-    raw_rows = []
+    mv = _get_max_verses()
+    cleaned_buckets = OrderedDict()
     for (bnum, cnum, v1, v2), parts in buckets.items():
+        if cnum > 0:
+            max_v = mv.get((bnum, cnum), 176)
+            if v1 > max_v:
+                # If trailing verse of previous chapter slipped through, relocate to cnum - 1
+                if cnum > 1 and v1 <= mv.get((bnum, cnum - 1), 0):
+                    cnum = cnum - 1
+                    max_v = mv.get((bnum, cnum), 176)
+                    v2 = min(v2, max_v)
+                else:
+                    v1 = v2 = max_v
+            elif v2 > max_v:
+                v2 = max_v
+        cleaned_buckets.setdefault((bnum, cnum, v1, v2), []).extend(parts)
+
+    raw_rows = []
+    for (bnum, cnum, v1, v2), parts in cleaned_buckets.items():
         body = "".join(parts).strip()
         if not body:
             continue
         plain = re.sub(r"<[^>]+>", "", strip_non_body.sub("", body)).strip()
         if len(plain) < 3:
+            continue
+        if drop_header_stubs and _DEDIEU_STUB_RE.fullmatch(re.sub(r"\s+", " ", plain)):
             continue
         body = link_scripture_refs(body)
         raw_rows.append((bnum, cnum, v1, cnum, v2, 0, body))
@@ -503,15 +604,16 @@ def build_poole_synopsis(
                     cand_v1 = int(m_v.group(1))
                     cand_v2 = int(m_v.group(2)) if m_v.group(2) else cand_v1
                     rest = m_v.group(3).strip()
+                    max_v = _get_max_verses().get((cur_book, cur_chap), 176)
                     # Monotonic verse check: must advance forward within chapter (allow small jump <= 15)
                     # and look like a Poole lemma/verse note (not a numbered sub-point "1. Because...")
                     is_explicit_v = ls.lower().startswith(("ver", "v."))
                     if (
-                        1 <= cand_v1 <= 176
+                        1 <= cand_v1 <= max_v
                         and (is_explicit_v or (cand_v1 > cur_v1 and cand_v1 - cur_v1 <= 12))
                         and (is_explicit_v or "]" in rest[:120] or "¶" in rest[:10] or cand_v1 == cur_v1 + 1)
                     ):
-                        if cand_v2 < cand_v1 or cand_v2 > 176 or cand_v2 - cand_v1 > 20:
+                        if cand_v2 < cand_v1 or cand_v2 > max_v or cand_v2 - cand_v1 > 20:
                             cand_v2 = cand_v1
                         cur_v1, cur_v2 = cand_v1, cand_v2
                         ls = rest
@@ -623,6 +725,7 @@ def build_piscator(
             pno = p["n"]
             if pno < first_body_page:
                 continue
+            body_lines, fns = extract_page_footnotes(p.get("en", ""))
             for kind, val, title in page_events.get(pno, []):
                 if kind == "book":
                     # Only advance forward along expected_books
@@ -630,13 +733,15 @@ def build_piscator(
                         _set_book(val)
                 elif kind == "chap" and cur_book is not None:
                     if 1 <= val <= max_chaps.get(cur_book, 150):
+                        # Defer page-level chapter switch when an explicit in-page heading exists
+                        if cur_chap > 0 and val != cur_chap and _page_has_chap_heading(body_lines, val):
+                            continue
                         cur_chap = val
                         cur_v1, cur_v2 = 0, 0
 
             if cur_book is None:
                 continue
 
-            body_lines, fns = extract_page_footnotes(p.get("en", ""))
             for raw_ln in body_lines:
                 ls = raw_ln.strip()
                 if not ls:
@@ -681,6 +786,7 @@ def build_piscator(
 
                 # Verse cues inside chapter
                 if cur_chap > 0:
+                    max_v = _get_max_verses().get((cur_book, cur_chap), 176)
                     m_obs = _PISC_OBS_V_RE.match(ls)
                     m_same = _PISC_SAME_V_RE.match(ls)
                     m_sch = _PISC_SCHOL_V_RE.match(ls)
@@ -688,18 +794,18 @@ def build_piscator(
                     if m_obs:
                         v1 = int(m_obs.group(1))
                         v2 = int(m_obs.group(2)) if m_obs.group(2) else v1
-                        if 1 <= v1 <= 176:
+                        if 1 <= v1 <= max_v:
                             cur_v1 = v1
-                            cur_v2 = v2 if v1 <= v2 <= 176 and (v2 - v1) <= 15 else v1
+                            cur_v2 = v2 if v1 <= v2 <= max_v and (v2 - v1) <= 15 else v1
                     elif m_same:
                         pass  # keep cur_v1, cur_v2
                     elif m_sch:
                         v1 = int(m_sch.group(1))
-                        if 1 <= v1 <= 176:
+                        if 1 <= v1 <= max_v:
                             cur_v1, cur_v2 = v1, v1
                     elif m_nl:
                         v1 = int(m_nl.group(1))
-                        if 1 <= v1 <= 176 and (cur_v1 == 0 or (v1 >= cur_v1 and v1 - cur_v1 <= 12)):
+                        if 1 <= v1 <= max_v and (cur_v1 == 0 or (v1 >= cur_v1 and v1 - cur_v1 <= 12)):
                             cur_v1, cur_v2 = v1, v1
 
                 resolved = resolve_inline_footnotes(ls, fns, mode="note")
@@ -789,18 +895,20 @@ def build_de_dieu(
         # Skip Syriac Apocalypse preface pages 794-797
         if 794 <= pno <= 797:
             continue
+        body_lines, fns = extract_page_footnotes(p.get("en", ""))
         for kind, val in page_events.get(pno, []):
             if kind == "book":
-                # Only apply first book event on a page so two books sharing a page (e.g. 1&2 Chr, Song&Isa, 2Pet&1Jn, Jude&Rev) don't overwrite the first!
+                # Only apply first book event on a page so two books sharing a page don't overwrite the first!
                 cur_book = val
                 cur_chap = 1
                 cur_v = 0
                 break
             elif kind == "chap" and 1 <= val <= max_chaps.get(cur_book, 150):
+                if cur_chap > 0 and val != cur_chap and _page_has_chap_heading(body_lines, val):
+                    continue
                 cur_chap = val
                 cur_v = 0
 
-        body_lines, fns = extract_page_footnotes(p.get("en", ""))
         prev_ls = ""
         for raw_ln in body_lines:
             ls = raw_ln.strip()
@@ -857,7 +965,8 @@ def build_de_dieu(
                 cand_v = parse_roman_or_int(tok)
                 is_explicit = m_v.group(1) is not None
                 rest = m_v.group(3).strip()
-                if 1 <= cand_v <= 176 and (is_explicit or (cand_v > cur_v and cand_v - cur_v <= 25)):
+                max_v = _get_max_verses().get((cur_book, cur_chap), 176)
+                if 1 <= cand_v <= max_v and (is_explicit or (cand_v > cur_v and cand_v - cur_v <= 25)):
                     cur_v = cand_v
                     if not rest:
                         continue
@@ -868,7 +977,9 @@ def build_de_dieu(
             if out_h:
                 buckets.setdefault((cur_book, cur_chap, cur_v, cur_v), []).append(out_h)
 
-    rows, fragments = _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments)
+    rows, fragments = _finalize_buckets(
+        buckets, link_scripture_refs, expand_ranges_with_fragments, drop_header_stubs=True
+    )
     detailed_info = (
         "Ludovicus de Dieu (1590–1642), Critica Sacra, sive Animadversiones in Loca Quaedam "
         "Difficiliora Veteris et Novi Testamenti (Amsterdam, 1693) — Dutch Reformed Orientalist "
@@ -961,6 +1072,7 @@ def build_cocceius(
             pno = p["n"]
             if pno < p_min or pno > p_max:
                 continue
+            body_lines, fns = extract_page_footnotes(p.get("en", ""))
             for kind, val, title in page_events.get(pno, []):
                 if kind == "book":
                     cur_book = val
@@ -971,20 +1083,31 @@ def build_cocceius(
                         buckets.setdefault((cur_book, cur_chap, 0, 0), []).append(fmt_heading(md_inline_to_html(title)))
                 elif kind == "chap" and cur_book is not None:
                     if 1 <= val <= max_chaps.get(cur_book, 150):
+                        if cur_chap > 0 and val != cur_chap and _page_has_chap_heading(body_lines, val):
+                            continue
                         cur_chap = val
                         cur_v1, cur_v2 = 0, 0
+
+            # Cocceius vol 6 2 Peter lacks structure chapter sub-entries: p.577=ch1, p.589 mid-page=ch2, p.608=ch3
+            if slug == "coccejus-opera-vol-6" and cur_book == 680:
+                if pno == 577 and cur_chap == 0:
+                    cur_chap, cur_v1, cur_v2 = 1, 0, 0
+                elif pno == 608 and cur_chap < 3:
+                    cur_chap, cur_v1, cur_v2 = 3, 0, 0
 
             if cur_book is None:
                 continue
 
-            body_lines, fns = extract_page_footnotes(p.get("en", ""))
             for raw_ln in body_lines:
                 ls = raw_ln.strip()
                 if not ls:
                     continue
 
-                if len(ls) < 75 and re.match(r"^(?:#{1,4}\s*)?(?:CHAPTER|CHAP\.?|CAP\.?|PSALM)\s+[IVXLCDM\d]+\b", ls, re.I):
-                    c_det = parse_chapter_heading(ls)
+                if slug == "coccejus-opera-vol-6" and cur_book == 680 and pno == 589 and ls.startswith("In this chapter he deals with corrupters"):
+                    cur_chap, cur_v1, cur_v2 = 2, 0, 0
+
+                if len(ls) < 75 and re.match(r"^(?:#{1,4}\s*)?(?:COMMENTARY\s+)?(?:CHAPTER|CHAP\.?|CAP\.?|PSALM)\s+[IVXLCDM\d]+\b", ls, re.I):
+                    c_det = parse_chapter_heading(re.sub(r"^COMMENTARY\s+", "", ls, flags=re.I))
                     if 1 <= c_det <= max_chaps.get(cur_book, 150):
                         cur_chap = c_det
                         cur_v1, cur_v2 = 0, 0
@@ -994,11 +1117,12 @@ def build_cocceius(
                 if cur_chap > 0:
                     m_v = _COCC_V_RE.match(ls)
                     if m_v:
+                        max_v = _get_max_verses().get((cur_book, cur_chap), 176)
                         v1 = int(m_v.group(1))
                         v2 = int(m_v.group(2)) if m_v.group(2) else v1
-                        if 1 <= v1 <= 176:
+                        if 1 <= v1 <= max_v:
                             cur_v1 = v1
-                            cur_v2 = v2 if v1 <= v2 <= 176 and (v2 - v1) <= 15 else v1
+                            cur_v2 = v2 if v1 <= v2 <= max_v and (v2 - v1) <= 15 else v1
 
                 resolved = resolve_inline_footnotes(ls, fns, mode="note")
                 out_h = render_paragraph_html(resolved, style_lemma=False)
@@ -1080,17 +1204,23 @@ def build_beza_nt(
         pno = p["n"]
         if pno < first_body_page or pno >= 1167:
             continue
+        body_lines, fns = extract_page_footnotes(p.get("en", ""))
+        pending_chap = None
         for kind, val in page_events.get(pno, []):
             if kind == "book":
                 cur_book = val
                 cur_chap = 1
                 cur_v = 0
                 in_annotations = False
+                pending_chap = None
             elif kind == "chap" and 1 <= val <= max_chaps.get(cur_book, 150):
-                cur_chap = val
-                cur_v = 0
+                if cur_chap > 0 and val != cur_chap:
+                    # Defer chapter switch so trailing verses of cur_chap on this page stay in cur_chap
+                    pending_chap = val
+                else:
+                    cur_chap = val
+                    cur_v = 0
 
-        body_lines, fns = extract_page_footnotes(p.get("en", ""))
         for raw_ln in body_lines:
             ls = raw_ln.strip()
             if not ls:
@@ -1106,10 +1236,19 @@ def build_beza_nt(
                 if 1 <= c_det <= max_chaps.get(cur_book, 150) and c_det != cur_chap:
                     cur_chap = c_det
                     cur_v = 0
+                    pending_chap = None
                 in_annotations = False
                 continue
             if ls.startswith("### ") and any(k in ls.lower() for k in ("[greek]", "[beza", "[vulgate]", "according to ", "epistle of ", "acts of the")):
                 in_annotations = False
+                continue
+            # Also honor standalone in-page chapter headings like "### Chap. VI."
+            if len(ls) < 55 and re.match(r"^(?:#{1,4}\s*)?(?:CHAP\.?|CHAPTER|CAP\.?)\s+[IVXLCDM\d]+\.?\s*$", ls, re.I):
+                c_det = parse_chapter_heading(ls)
+                if 1 <= c_det <= max_chaps.get(cur_book, 150) and c_det != cur_chap:
+                    cur_chap = c_det
+                    cur_v = 0
+                    pending_chap = None
                 continue
 
             if not in_annotations:
@@ -1120,7 +1259,13 @@ def build_beza_nt(
             if m_v:
                 cand_v = int(m_v.group(1))
                 rest = m_v.group(2).strip()
-                if 1 <= cand_v <= 176 and (cur_v == 0 or (cand_v >= cur_v and cand_v - cur_v <= 15)):
+                # If a page-level chapter switch is pending and verse resets downward, apply it now!
+                if pending_chap is not None and (cand_v < cur_v or (cur_v == 0 and cand_v <= 5)):
+                    cur_chap = pending_chap
+                    cur_v = 0
+                    pending_chap = None
+                max_v = _get_max_verses().get((cur_book, cur_chap), 176)
+                if 1 <= cand_v <= max_v and (cur_v == 0 or (cand_v >= cur_v and cand_v - cur_v <= 15)):
                     cur_v = cand_v
                     ls = rest
 
@@ -1133,6 +1278,11 @@ def build_beza_nt(
                 out_h = render_paragraph_html(resolved, style_lemma=True)
             if out_h:
                 buckets.setdefault((cur_book, cur_chap, cur_v, cur_v), []).append(out_h)
+
+        # If pending_chap was never triggered by a verse reset on this page, apply it for the next page
+        if pending_chap is not None:
+            cur_chap = pending_chap
+            cur_v = 0
 
     rows, fragments = _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments)
     detailed_info = (

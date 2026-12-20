@@ -595,16 +595,25 @@ def _ensure_extracted(cache_dir):
 
 
 _CYR_TO_GREEK = str.maketrans({"\u0410": "\u0391", "\u0406": "\u0399"})
+_MATHER_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]")
+_MATHER_EMPTY_TAG_RE = re.compile(r"<(i|b|em|strong|font|span)\b[^>]*>\s*</\1>", re.I)
 
 
 def _normalize_mather_scripts(text):
-    """Normalize Hebrew presentation forms (U+FB1D..FB4F) and Cyrillic-encoded Greek capitals."""
+    """Normalize control chars, empty inline tags, Hebrew presentation forms, and Cyrillic Greek capitals."""
+    text = _MATHER_CTRL_RE.sub("", text)
     text = text.translate(_CYR_TO_GREEK)
     if any("\uFB1D" <= ch <= "\uFB4F" for ch in text):
         text = "".join(
             unicodedata.normalize("NFKC", ch) if "\uFB1D" <= ch <= "\uFB4F" else ch
             for ch in text
         )
+    for _ in range(3):
+        nxt = _MATHER_EMPTY_TAG_RE.sub(" ", text)
+        if nxt == text:
+            break
+        text = nxt
+    text = re.sub(r"  +", " ", text)
     return text
 
 
@@ -653,6 +662,11 @@ def build_mather(
                 continue
 
             cur_v1, cur_v2 = 0, 0
+            try:
+                import build as _b
+                chap_max_v = _b.get_max_verses().get((bnum, cnum), 176)
+            except Exception:
+                chap_max_v = 176
             is_supp = "(Supplement)" in label
             supp_headed = set()
             for p in paras:
@@ -660,7 +674,7 @@ def build_mather(
                 if not plain:
                     continue
                 if plain.startswith("Q."):
-                    vt = _extract_verse_from_q(plain)
+                    vt = _extract_verse_from_q(plain, max_v=chap_max_v)
                     if vt is not None:
                         cur_v1, cur_v2 = vt
                 elif cur_v1 == 0:
@@ -672,8 +686,8 @@ def build_mather(
                     if m_lead:
                         v1 = int(m_lead.group(1))
                         v2 = int(m_lead.group(2)) if m_lead.group(2) else v1
-                        if 1 <= v1 <= 176:
-                            cur_v1, cur_v2 = v1, (v2 if v1 <= v2 <= 176 else v1)
+                        if 1 <= v1 <= chap_max_v:
+                            cur_v1, cur_v2 = v1, (v2 if v1 <= v2 <= chap_max_v else v1)
 
                 key = (bnum, cnum, cur_v1, cur_v2)
                 entry = buckets.setdefault(key, [])
@@ -688,6 +702,9 @@ def build_mather(
         if not body:
             continue
         body = _normalize_mather_scripts(body)
+        plain_body = re.sub(r"<[^>]+>", "", body).strip()
+        if not plain_body or re.fullmatch(r"(?:\[blank\]|\[\*+\])", plain_body, re.I):
+            continue
         body = link_scripture_refs(body)
         raw_rows.append((bnum, cnum, v1, cnum, v2, 0, body))
 
@@ -727,10 +744,10 @@ def build_mather(
         rows,
         fragments=fragments,
     )
-    mod["update_date"] = "2026-12-18"
+    mod["update_date"] = "2026-12-20"
     mod["update_info"] = (
-        "(2026-12-18) Initial release — CC BY-SA 4.0 Vols. 1–5 & 9–10 (46 books, Gen–Jer & Rom–Rev; "
-        "Mohr Siebeck critical edition via Reformed Books Online; Vols. 6–8 pending CC BY-SA)"
+        "(2026-12-20) Cleaned control chars, empty inline tags, editorial stubs, and out-of-range verses; "
+        "CC BY-SA 4.0 Vols. 1–5 & 9–10 (46 books, Gen–Jer & Rom–Rev)"
     )
     return mod
 

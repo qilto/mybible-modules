@@ -238,6 +238,20 @@ def _strip_heb_vowels(w):
     return "".join(c for c in unicodedata.normalize("NFD", w) if "\u05d0" <= c <= "\u05ea")
 
 
+_STRONGS_MAX_VERSES = None
+
+
+def _get_kjv_max_verses():
+    global _STRONGS_MAX_VERSES
+    if _STRONGS_MAX_VERSES is None:
+        try:
+            import build as _b
+            _STRONGS_MAX_VERSES = _b.get_max_verses()
+        except Exception:
+            _STRONGS_MAX_VERSES = {}
+    return _STRONGS_MAX_VERSES
+
+
 def _osis_to_mybible_href(osis_ref):
     m = re.match(
         r"^([1-4]?[A-Za-z]+)\.(\d+)\.(\d+)(?:-(?:[1-4]?[A-Za-z]+\.)?(?:(\d+)\.)?(\d+))?$",
@@ -250,11 +264,12 @@ def _osis_to_mybible_href(osis_ref):
         return None
     bnum, max_ch = bk_info
     c1, v1 = int(m.group(2)), int(m.group(3))
-    if not (1 <= c1 <= max_ch and 1 <= v1 <= 176):
+    max_v = _get_kjv_max_verses().get((bnum, c1), 176)
+    if not (1 <= c1 <= max_ch and 1 <= v1 <= max_v):
         return None
     c2 = int(m.group(4)) if m.group(4) else c1
     v2 = int(m.group(5)) if m.group(5) else None
-    if v2 and c2 == c1 and v1 < v2 <= 176:
+    if v2 and c2 == c1 and v1 < v2 <= max_v:
         return f"B:{bnum} {c1}:{v1}-{v2}"
     return f"B:{bnum} {c1}:{v1}"
 
@@ -371,6 +386,7 @@ def _sanitize_step_html(raw, valid_topics, balance_fn, link_refs_fn, heb_to_h=No
 
     s = re.sub(r"</?(b|i|em|sup|sub)>", _save_tag, s, flags=re.I)
     s = re.sub(r"<[^>]+>", "", s)
+    s = html.unescape(s).replace("\u0457", "\u00ef")
     s = html.escape(s)
     for idx, tag_str in enumerate(allowed):
         s = s.replace(f"\x00T{idx}\x00", tag_str)
@@ -620,7 +636,9 @@ def _parse_openscriptures_concise_bdb(bdb_xml_path, lexindex_xml_path):
             if ch.tag in ("sense", "status"):
                 continue
             inner = render_inline(ch)
-            if ch.tag == "def":
+            if not inner:
+                pass
+            elif ch.tag == "def":
                 parts.append(f"<b>{inner}</b>")
             elif ch.tag == "stem":
                 parts.append(f"<span class='gloss'><font color='%COLOR_GREEN%'>{inner}</font></span>")
@@ -951,9 +969,68 @@ def _balance_inline_strict(frag):
     return "".join(out)
 
 
+def _split_long_bdb_para(line, threshold=1400, target=900):
+    """Break long Aquifer BDB <p class='bdb'> blocks at top-level sense/clause boundaries."""
+    if len(re.sub(r"<[^>]+>", "", line)) <= threshold:
+        return [line]
+    tokens = _TAG_SPLIT_RE.split(line)
+    non_empty = [t for t in tokens if t]
+    chunks = []
+    cur = []
+    cur_plain = 0
+    depth = 0
+    void_tags = {"br", "hr"}
+
+    # Pass 1: split before top-level <b>1.</b>/<b>2.</b>/<b>a.</b>/<b>Qal</b> or after ';—' / '; ' / '. '
+    split_re = re.compile(r"(;[—–-]?|\.)\s+")
+    for idx, tok in enumerate(non_empty):
+        if tok.startswith("<"):
+            # Break cleanly before a top-level bold sense marker if cur_plain >= target
+            if depth == 0 and cur_plain >= target and tok.lower() == "<b>" and idx + 1 < len(non_empty):
+                nxt = non_empty[idx + 1]
+                if re.match(r"^(?:\d+\.|[a-z]\.|[IVX]+\.|Qal|Niph|Pi|Pu|Hiph|Hoph|Hithp|Po|Pilp)\b", nxt):
+                    chunks.append("".join(cur).strip())
+                    cur = []
+                    cur_plain = 0
+            cur.append(tok)
+            m_open = re.match(r"^<([a-zA-Z0-9]+)(?:\s[^>]*)?>$", tok)
+            m_close = re.match(r"^</([a-zA-Z0-9]+)\s*>$", tok)
+            if m_open and m_open.group(1).lower() not in void_tags:
+                depth += 1
+            elif m_close and depth > 0:
+                depth -= 1
+            continue
+        if depth > 0:
+            cur.append(tok)
+            cur_plain += len(tok)
+            continue
+        pos = 0
+        for m in split_re.finditer(tok):
+            seg = tok[pos : m.end(1)]
+            if cur_plain + len(seg) >= target:
+                cur.append(seg)
+                chunks.append("".join(cur).strip())
+                cur = []
+                cur_plain = 0
+                pos = m.end()
+        rem = tok[pos:]
+        if rem:
+            cur.append(rem)
+            cur_plain += len(rem)
+
+    tail = "".join(cur).strip()
+    if tail:
+        if chunks and len(re.sub(r"<[^>]+>", "", tail)) < 150:
+            chunks[-1] = chunks[-1] + " " + tail
+        else:
+            chunks.append(tail)
+    return chunks if len(chunks) > 1 else [line]
+
+
 def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics):
     s = raw_html.strip()
     s = re.sub(r'<abbr>\s*\[Str<span\s+class="strongs-number">[^<]+</span>\]\s*</abbr>\s*', "", s)
+    mv = _get_kjv_max_verses()
 
     def _repl_bref(m):
         sref, eref = m.group(1), m.group(2)
@@ -965,8 +1042,9 @@ def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics):
         bk_info = CANON66_TO_MYBIBLE.get(b1)
         if bk_info:
             bnum, max_ch = bk_info
-            if 1 <= c1 <= max_ch and 1 <= v1 <= 176:
-                href = f"B:{bnum} {c1}:{v1}-{v2}" if (b2 == b1 and c2 == c1 and v1 < v2 <= 176) else f"B:{bnum} {c1}:{v1}"
+            max_v = mv.get((bnum, c1), 176)
+            if 1 <= c1 <= max_ch and 1 <= v1 <= max_v:
+                href = f"B:{bnum} {c1}:{v1}-{v2}" if (b2 == b1 and c2 == c1 and v1 < v2 <= max_v) else f"B:{bnum} {c1}:{v1}"
                 return f"<a href='{href}'>{label}</a>"
         return label
 
@@ -986,7 +1064,8 @@ def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics):
         "<font color='%COLOR_PURPLE%'>",
         s,
     )
-    s = re.sub(r'<span\s+class="[^"]*"[^>]*>', "", s)
+    # Strip ALL remaining <span> tags (including style="color:blue" in H310)
+    s = re.sub(r"<span\b[^>]*>", "", s, flags=re.I)
     s = s.replace("</span>", "</font>")
     s = re.sub(r"</?(?:abbr|data|blockquote)\b[^>]*>", "", s)
     s = re.sub(r"<i\b[^>]*>", "<em>", s)
@@ -998,7 +1077,17 @@ def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics):
         line = re.sub(r"\s+", " ", raw_line).strip()
         if not line or not re.sub(r"<[^>]+>", "", line).strip():
             continue
-        out.append(f"<p class='bdb'>{_balance_inline_strict(line)}</p>")
+        bal = _balance_inline_strict(line)
+        # Remove empty <font ...></font>, <b></b>, <em></em>
+        for _ in range(3):
+            nxt = re.sub(r"<(font|b|em|sup|sub)\b[^>]*>\s*</\1>", "", bal, flags=re.I)
+            if nxt == bal:
+                break
+            bal = nxt
+        if not re.sub(r"<[^>]+>", "", bal).strip():
+            continue
+        for chunk in _split_long_bdb_para(bal):
+            out.append(f"<p class='bdb'>{chunk}</p>")
     return "".join(out)
 
 
