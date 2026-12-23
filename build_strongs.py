@@ -195,6 +195,75 @@ LEXICON_HTML_STYLE = (
     "hr{border:0;border-top:1px solid %COLOR_GREY%;margin:0.7em 0;}"
 )
 
+# Semitic TTF fonts (SIL OFL 1.1) packaged in BDB-Fonts.bundle.zip -> user/fonts/
+BDB_FONT_SPECS = [
+    (
+        "NotoSansSyriac-Regular.ttf",
+        "https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansSyriac/NotoSansSyriac-Regular.ttf",
+        "BDBSyriac",
+        "syr",
+    ),
+    (
+        "NotoSansSamaritan-Regular.ttf",
+        "https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansSamaritan/NotoSansSamaritan-Regular.ttf",
+        "BDBSamaritan",
+        "sam",
+    ),
+    (
+        "NotoSansEthiopic-Regular.ttf",
+        "https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansEthiopic/NotoSansEthiopic-Regular.ttf",
+        "BDBEthiopic",
+        "eth",
+    ),
+    (
+        "NotoNaskhArabic-Regular.ttf",
+        "https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoNaskhArabic/NotoNaskhArabic-Regular.ttf",
+        "BDBArabic",
+        "ara",
+    ),
+]
+
+BDB_HTML_STYLE = LEXICON_HTML_STYLE + "".join(
+    f'@font-face{{font-family:{fam};src:url("{fn}");}}.{cls}{{font-family:{fam},serif;}}'
+    for fn, _, fam, cls in BDB_FONT_SPECS
+)
+
+_BDB_SCRIPT_CLASS = {
+    "syriac": "syr",
+    "samaritan": "sam",
+    "ethiopic": "eth",
+    "arabic": "ara",
+    "persian": "ara",
+}
+
+
+def _make_interlinear_gloss(step_rows, base_meta, topic):
+    """Crisp 1-3 word gloss for dictionary.short_definition (fits narrow MyBible MP interlinear columns)."""
+    raw = next((r["gloss"].strip() for r in step_rows if r.get("gloss") and r["gloss"].strip()), "")
+    if raw:
+        # STEPBible sub-sense syntax "base: detail" -> keep base gloss
+        if ":" in raw:
+            base = raw.split(":", 1)[0].strip()
+            if base:
+                raw = base
+        # Collapse STEP alternation "Feast|Festival" -> first form
+        raw = re.sub(r"\|[^/\s]+", "", raw)
+        # Drop parenthetical qualifiers like "(in)" or "(Hananel)" when they push width over budget
+        if len(raw) > 20:
+            noparen = re.sub(r"\s*\([^)]*\)\s*", " ", raw).strip(" -/;:,.")
+            if noparen:
+                raw = noparen
+        gloss = re.sub(r"\s+", " ", raw).strip(" -/;:,.")
+    else:
+        m = (base_meta.get("meaning") or "").strip()
+        gloss = re.split(r"[;(]", m, 1)[0].strip(" .,:;") if m else ""
+    if not gloss:
+        return topic
+    if len(gloss) > 28:
+        cut = gloss[:26]
+        gloss = (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,;:/-") + "…"
+    return gloss
+
 _TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
 _STRONGS_INLINE_RE = re.compile(r"\b([HG])0*([1-9]\d{0,3})([A-Za-z])?\b")
 _STEP_REF_RE = re.compile(r"<ref='([^']+)'>(.*?)</ref>", re.S)
@@ -1059,10 +1128,17 @@ def _sanitize_aquifer_bdb_html(raw_html, cid_to_strong, valid_topics):
         return inner
 
     s = _AQ_RES_REF_RE.sub(_repl_rref, s)
+    def _repl_script_span(m):
+        cls = _BDB_SCRIPT_CLASS.get(m.group(1).lower())
+        if cls:
+            return f"<font class='{cls}' color='%COLOR_PURPLE%'>"
+        return "<font color='%COLOR_PURPLE%'>"
+
     s = re.sub(
-        r'<span\s+class="(?:hebrew|arabic|syriac|ethiopic|greek|samaritan|persian)"[^>]*>',
-        "<font color='%COLOR_PURPLE%'>",
+        r'<span\s+class="(hebrew|arabic|syriac|ethiopic|greek|samaritan|persian)"[^>]*>',
+        _repl_script_span,
         s,
+        flags=re.I,
     )
     # Strip ALL remaining <span> tags (including style="color:blue" in H310)
     s = re.sub(r"<span\b[^>]*>", "", s, flags=re.I)
@@ -1210,19 +1286,8 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         pron = base_meta.get("pron", "")
         pos = _norm_pos(step_rows[0]["morph"]) if step_rows else base_meta.get("pos", "")
 
-        glosses = list(dict.fromkeys(r["gloss"] for r in step_rows if r.get("gloss")))
-        if not glosses and base_meta.get("meaning"):
-            glosses = [base_meta["meaning"][:75].rstrip(".,; ")]
-        short_gloss = " / ".join(glosses[:3]) if glosses else topic
-        if len(short_gloss) > 85:
-            short_gloss = short_gloss[:82].rstrip(" ,;/") + "…"
+        short_def = _make_interlinear_gloss(step_rows, base_meta, topic)
         tot = kjv_totals.get(topic, 0)
-        short_parts = [short_gloss]
-        if pos:
-            short_parts.append(f"({pos})")
-        if tot:
-            short_parts.append(f"· KJV {tot}×")
-        short_def = " ".join(short_parts)
 
         out = []
         # 1. Original script header
@@ -1341,8 +1406,8 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         ),
         (
             "history_of_changes",
-            f"({update_date}) Symmetric OT/NT layout (concise BDB outline), bidirectional LXX OT↔NT links, "
-            "OT Hebrew synonyms, clean KJV counts, dropped 101 unused stubs, added grammar guides.",
+            f"({update_date}) Crisp interlinear short_definition glosses for MyBible MP; symmetric OT/NT layout "
+            "(concise BDB outline), bidirectional LXX OT↔NT links, OT Hebrew synonyms, clean KJV counts, grammar guides.",
         ),
         ("cognate_strong_numbers_info", "Cognates: %s"),
         ("synonymous_strong_numbers_info", "Synonyms: %s"),
@@ -1362,8 +1427,8 @@ def build_strongs_plus(mod_dir, cache_dir, base_raw, update_date, link_refs_fn, 
         "description": description,
         "update_date": update_date,
         "update_info": (
-            f"({update_date}) Symmetric OT/NT lexicon with concise BDB sense trees, bidirectional LXX OT↔NT links, "
-            "OT+NT synonyms, clean KJV counts, and tap-to-explain grammar guides"
+            f"({update_date}) MyBible MP interlinear upgrade: crisp short_definition glosses (<=28 chars) for "
+            "clean mobile interlinear columns, alongside concise BDB sense trees, LXX bridge & grammar guides"
         ),
     }
 
@@ -1393,10 +1458,8 @@ def build_bdb_unabridged(mod_dir, cache_dir, base_raw, update_date):
         pron = base_meta.get("pron", "")
         pos = _norm_pos(step_rows[0]["morph"]) if step_rows else base_meta.get("pos", "")
 
-        glosses = list(dict.fromkeys(r["gloss"] for r in step_rows if r.get("gloss")))
-        short_gloss = " / ".join(glosses[:3]) if glosses else (base_meta.get("meaning", "")[:70] or topic)
+        short_def = _make_interlinear_gloss(step_rows, base_meta, topic)
         tot = kjv_totals.get(topic, 0)
-        short_def = f"{short_gloss} ({pos}) · KJV {tot}×" if (pos and tot) else short_gloss
 
         out = []
         hdr = []
@@ -1445,17 +1508,23 @@ def build_bdb_unabridged(mod_dir, cache_dir, base_raw, update_date):
             "<b>Arabic, Syriac, Ethiopic (Ge'ez), Samaritan &amp; Persian</b> cognates (zero missing placeholders).</p>"
             "<p>Includes 165,000+ tappable OT Scripture citations, Hebrew idioms, grammatical stem "
             "breakdowns, KJV rendering counts, and native Cognate &amp; OT Synonym links. Companion "
-            "reference module to <b>StrongPlus</b> for deep Old Testament word study.</p>",
+            "reference module to <b>StrongPlus</b> for deep Old Testament word study. Install the "
+            "companion <b>BDB-Fonts</b> bundle for Syriac, Samaritan, Ethiopic &amp; Arabic font support "
+            "on Android, iOS &amp; desktop (MyBible MP 6.1.2+).</p>",
         ),
         (
             "origin",
             f"{update_date} Public domain / CC0 (1906). Built from https://github.com/BibleAquifer/BDBHebrewLexicon "
             "(CC0) with OpenScriptures HebrewStrong &amp; Pure Cambridge Edition KJV counts.",
         ),
-        ("history_of_changes", f"({update_date}) Initial standalone release (7,980 entries, full Semitic Unicode)."),
+        (
+            "history_of_changes",
+            f"({update_date}) Crisp interlinear short_definition glosses and @font-face Semitic font hooks "
+            "(Syriac, Samaritan, Ethiopic, Arabic via BDB-Fonts bundle) for MyBible MP 6.1.2+.",
+        ),
         ("cognate_strong_numbers_info", "Cognates: %s"),
         ("synonymous_strong_numbers_info", "Synonyms: %s"),
-        ("html_style", LEXICON_HTML_STYLE),
+        ("html_style", BDB_HTML_STYLE),
     ]
 
     zip_name = _write_strong_sqlite(
@@ -1468,7 +1537,33 @@ def build_bdb_unabridged(mod_dir, cache_dir, base_raw, update_date):
         "description": description,
         "update_date": update_date,
         "update_info": (
-            f"({update_date}) Initial release — standalone Unabridged BDB (1906) with real Arabic, "
-            "Syriac, Ethiopic, Samaritan & Persian Unicode glyphs and 165k+ tappable OT links"
+            f"({update_date}) MyBible MP 6.1.2+ upgrade: crisp interlinear short_definition glosses and "
+            "Semitic @font-face hooks (Syriac, Samaritan, Ethiopic, Arabic via companion BDB-Fonts bundle)"
+        ),
+    }
+
+
+def build_bdb_fonts_bundle(mod_dir, cache_dir, base_raw, update_date):
+    """Build BDB-Fonts.bundle.zip containing SIL OFL Noto Semitic TTF fonts in user/fonts/."""
+    fcache = os.path.join(cache_dir, "fonts")
+    zip_name = "BDB-Fonts.bundle.zip"
+    zip_path = os.path.join(mod_dir, zip_name)
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for fname, url, _fam, _cls in BDB_FONT_SPECS:
+            fpath = _fetch_cached(fcache, url, fname)
+            zf.write(fpath, arcname=f"user/fonts/{fname}")
+
+    size_kb = os.path.getsize(zip_path) / 1024
+    print(f"Built {zip_name}: {len(BDB_FONT_SPECS)} TTF fonts, {size_kb:.1f} KB")
+    return {
+        "download_url": f"{base_raw}/modules/{zip_name}",
+        "file_name": zip_name,
+        "language_code": "en",
+        "description": "Semitic Fonts for BDB Lexicon (Noto Syriac, Samaritan, Ethiopic & Arabic)",
+        "update_date": update_date,
+        "update_info": (
+            f"({update_date}) Initial release — SIL OFL Noto TTF fonts (Syriac, Samaritan, Ethiopic, "
+            "Naskh Arabic) installed to user/fonts/ for BDB cognate rendering in MyBible MP 6.1.2+"
         ),
     }

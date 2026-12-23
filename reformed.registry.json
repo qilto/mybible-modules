@@ -17,7 +17,7 @@
       "language_code": "en",
       "description": "KJV Archaic & Obsolete Word Glossary",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Initial release (600 KJV archaic & shifted-meaning word definitions with tappable verse links)"
+      "update_info": "(2026-12-20) Added words table (266 KJV inflected & verse-scoped lookup mappings) for MyBible MP Both Faces Lookup (600 archaic & shifted-meaning definitions)"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/StrongPlus.dictionary.zip",
@@ -25,7 +25,7 @@
       "language_code": "en",
       "description": "Enhanced Strong's Hebrew & Greek Lexicon (BDB, Abbott-Smith & KJV)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP interlinear upgrade: crisp short_definition glosses (<=28 chars) for clean mobile interlinear columns, alongside concise BDB sense trees, LXX bridge & grammar guides"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/BDB.dictionary.zip",
@@ -33,7 +33,15 @@
       "language_code": "en",
       "description": "Unabridged Brown-Driver-Briggs Hebrew Lexicon (1906, Full Unicode)",
       "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_info": "(2026-12-20) MyBible MP 6.1.2+ upgrade: crisp interlinear short_definition glosses and Semitic @font-face hooks (Syriac, Samaritan, Ethiopic, Arabic via companion BDB-Fonts bundle)"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/BDB-Fonts.bundle.zip",
+      "file_name": "BDB-Fonts.bundle.zip",
+      "language_code": "en",
+      "description": "Semitic Fonts for BDB Lexicon (Noto Syriac, Samaritan, Ethiopic & Arabic)",
+      "update_date": "2026-12-20",
+      "update_info": "(2026-12-20) Initial release — SIL OFL Noto TTF fonts (Syriac, Samaritan, Ethiopic, Naskh Arabic) installed to user/fonts/ for BDB cognate rendering in MyBible MP 6.1.2+"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Calvin.commentaries.zip",

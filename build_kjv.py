@@ -2573,8 +2573,57 @@ def build_kjv_max(mod_dir, cache_dir, base_raw, update_date, default_html_style,
     }
 
 
+# Explicit KJV spelling/irregular forms whose headword differs in ARCHAIC_GLOSSARY
+_KJVWORDS_EXTRA_VARIANTS = {
+    "behoved": "behooved",
+    "indued": "endue",
+    "endued": "endue",
+    "fetcht": "fet",
+    "floats": "flote",
+    "neesings": "neesed",
+    "pilled": "pill",
+    "sodering": "soder",
+    "cumbrance": "cumber",
+    "discomfiture": "discomfit",
+    "espousals": "espouse",
+    "clave": "cleave",
+    "holp": "holpen",
+    "seethe": "seethed",
+    "seething": "seethed",
+    "amerce": "amerced",
+    "wrest": "wrested",
+    "wresteth": "wrested",
+    "abase": "abased",
+    "abaseth": "abased",
+    "abasing": "abased",
+}
+
+# Inflected forms that collide with unrelated modern/KJV words (never map globally)
+_KJVWORDS_BLOCKLIST = {
+    "sores", "wares", "tired", "polls", "plates", "platted", "platter", "render",
+    "gates", "met", "quickly", "earnestly", "sufferings", "letting", "telling",
+    "thoughtful", "allowed", "allowing", "studied", "studying", "earring",
+    "earrings", "preventing", "conversed", "conversing", "charity",
+}
+
+
+def _gen_kjv_inflections(w):
+    if len(w) < 4 or " " in w:
+        return ()
+    cands = {w + s for s in ("s", "es", "ed", "edst", "eth", "est", "ing", "ness")}
+    if w.endswith("e"):
+        st = w[:-1]
+        cands.update(st + s for s in ("ed", "edst", "eth", "est", "ing"))
+    if w.endswith("y") and w[-2] not in "aeiou":
+        st = w[:-1]
+        cands.update(st + s for s in ("ies", "ied", "iedst", "ieth", "iest", "iness"))
+    if w[-1] in "bdfglmnprst" and w[-2] in "aeiou" and w[-3] not in "aeiou":
+        cands.update(w + w[-1] + s for s in ("ed", "ing", "eth", "est"))
+    return cands
+
+
 def build_kjv_dictionary(mod_dir, cache_dir, base_raw, update_date, default_html_style):
-    """Build standalone MyBible Dictionary (KJVWords.dictionary.zip) with tappable B: example verses."""
+    """Build standalone MyBible Dictionary (KJVWords.dictionary.zip) with tappable B: examples & words table."""
     abbr = "KJVWords"
     db_name = f"{abbr}.dictionary.SQLite3"
     zip_name = f"{abbr}.dictionary.zip"
@@ -2583,16 +2632,18 @@ def build_kjv_dictionary(mod_dir, cache_dir, base_raw, update_date, default_html
     if os.path.exists(db_path):
         os.remove(db_path)
 
-    # Scan built KJV.SQLite3 to collect up to 6 real example verse references per word
+    # Scan built KJV.SQLite3 for example verses and real KJV vocabulary (for words table)
     kjv_db = os.path.join(cache_dir, "KJV.SQLite3")
     short_map = {b: s for b, _, s, _, _ in ALL_KJV_BOOKS}
     word_examples = {}
+    kjv_vocab = set()
     if os.path.exists(kjv_db):
         kcon = sqlite3.connect(kjv_db)
         for b, c, v, txt in kcon.execute("SELECT book_number, chapter, verse, text FROM verses"):
             plain = re.sub(r"<[Smf]>[^<]*</[Smf]>|<[^>]+>", "", txt)
             for wm in _WORD_TOKEN_RE.finditer(plain):
                 wl = wm.group(0).lower()
+                kjv_vocab.add(wl)
                 if wl in ARCHAIC_GLOSSARY:
                     ex_list = word_examples.setdefault(wl, [])
                     if len(ex_list) < 6 and (b, c, v) not in ex_list:
@@ -2625,6 +2676,35 @@ def build_kjv_dictionary(mod_dir, cache_dir, base_raw, update_date, default_html
         else:
             entries[term] = extra
 
+    # Build MyBible words table: inflected KJV forms (global) + verse-scoped shifted-meaning lookups
+    words_map = {}  # (variation, b, c, v) -> standard_form
+    for var, std in _KJVWORDS_EXTRA_VARIANTS.items():
+        if std in entries and var not in entries and (not kjv_vocab or var in kjv_vocab):
+            words_map[(var, 0, 0, 0)] = std
+    for t in sorted(ARCHAIC_GLOSSARY.keys(), key=lambda x: (len(x), x)):
+        for cand in sorted(_gen_kjv_inflections(t)):
+            if (
+                cand not in entries
+                and cand not in _KJVWORDS_BLOCKLIST
+                and (not kjv_vocab or cand in kjv_vocab)
+                and (cand, 0, 0, 0) not in words_map
+            ):
+                words_map[(cand, 0, 0, 0)] = t
+    for term, _meaning, vset in ARCHAIC_VERSE_RULES:
+        if term not in entries:
+            continue
+        var = term.split()[0] if " " in term else term
+        for b, c, v in sorted(vset):
+            words_map.setdefault((var, b, c, v), term)
+    # 2 Kings 9:30 "tired her head" -> tire (headdress/adorn)
+    if "tire" in entries:
+        words_map[("tired", 120, 9, 30)] = "tire"
+    word_rows = [
+        (var, std, b, c, v)
+        for (var, b, c, v), std in sorted(words_map.items())
+        if not (var == std and b == 0)
+    ]
+
     con = sqlite3.connect(db_path)
     cur = con.cursor()
     cur.execute("CREATE TABLE info (name TEXT, value TEXT)")
@@ -2632,6 +2712,13 @@ def build_kjv_dictionary(mod_dir, cache_dir, base_raw, update_date, default_html
         "CREATE TABLE dictionary ("
         "topic TEXT, definition TEXT NOT NULL, short_definition TEXT, "
         "lexeme TEXT, transliteration TEXT, pronunciation TEXT)"
+    )
+    cur.execute(
+        "CREATE TABLE words ("
+        "variation TEXT, standard_form TEXT, "
+        "book_number NUMERIC NOT NULL DEFAULT 0, "
+        "chapter_number NUMERIC NOT NULL DEFAULT 0, "
+        "verse_number NUMERIC NOT NULL DEFAULT 0)"
     )
 
     description = "KJV Archaic & Obsolete Word Glossary"
@@ -2647,16 +2734,26 @@ def build_kjv_dictionary(mod_dir, cache_dir, base_raw, update_date, default_html
             "<h2>KJV Archaic &amp; Obsolete Word Glossary</h2>"
             "<p>Defines over 400 obsolete and shifted-meaning words in the Authorized (King James) Version "
             "(such as <em>prevent, conversation, let, quick, suffer, froward, leasing, kine, take no thought</em>), "
-            "each linked to example Scripture verses. Double-tap any word in MyBible to look up its KJV sense.</p>",
+            "each linked to example Scripture verses, with a <b>words</b> table mapping inflected KJV forms and "
+            "verse-specific shifted meanings for MyBible MP Both Faces Lookup.</p>",
         ),
         ("origin", f"{update_date} Curated KJV archaic-word glossary for MyBible (public domain / CC0)."),
-        ("history_of_changes", f"({update_date}) Initial release ({len(entries)} entries)."),
+        (
+            "history_of_changes",
+            f"({update_date}) Added words table ({len(word_rows)} inflected & verse-scoped lookup mappings) "
+            f"for MyBible MP Both Faces Lookup ({len(entries)} entries).",
+        ),
         ("html_style", default_html_style),
     ]
     cur.executemany("INSERT INTO info VALUES (?, ?)", info_rows)
     cur.executemany(
         "INSERT INTO dictionary (topic, definition) VALUES (?, ?)",
         [(k, v) for k, v in sorted(entries.items())],
+    )
+    cur.executemany(
+        "INSERT INTO words (variation, standard_form, book_number, chapter_number, verse_number) "
+        "VALUES (?, ?, ?, ?, ?)",
+        word_rows,
     )
     cur.execute("CREATE UNIQUE INDEX dictionary_topic ON dictionary (topic ASC)")
     con.commit()
@@ -2667,12 +2764,15 @@ def build_kjv_dictionary(mod_dir, cache_dir, base_raw, update_date, default_html
         zf.write(db_path, arcname=db_name)
 
     size_kb = os.path.getsize(zip_path) / 1024
-    print(f"Built {zip_name}: {len(entries)} entries, {size_kb:.1f} KB")
+    print(f"Built {zip_name}: {len(entries)} entries, {len(word_rows)} word-form mappings, {size_kb:.1f} KB")
     return {
         "download_url": f"{base_raw}/modules/{zip_name}",
         "file_name": zip_name,
         "language_code": "en",
         "description": description,
         "update_date": update_date,
-        "update_info": f"({update_date}) Initial release ({len(entries)} KJV archaic & shifted-meaning word definitions with tappable verse links)",
+        "update_info": (
+            f"({update_date}) Added words table ({len(word_rows)} KJV inflected & verse-scoped lookup mappings) "
+            f"for MyBible MP Both Faces Lookup ({len(entries)} archaic & shifted-meaning definitions)"
+        ),
     }

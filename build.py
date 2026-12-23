@@ -3506,15 +3506,38 @@ def verify_dictionary_module(mod, zip_path):
             g1344 = con.execute("SELECT definition FROM dictionary WHERE topic='G1344'").fetchone()[0]
             assert "href='B:" in g1344 and "href='S:H" in g1344 and "KJV (" in g1344, "Missing G1344 links/LXX/KJV"
             assert ", he (" not in g1344 and ", is (" not in g1344, "Stop-word noise left in G1344 KJV list"
+            max_sd = con.execute("SELECT MAX(LENGTH(short_definition)) FROM dictionary WHERE topic NOT LIKE '⁂%'").fetchone()[0]
+            bad_sd = con.execute("SELECT COUNT(*) FROM dictionary WHERE short_definition LIKE '%· KJV%'").fetchone()[0]
+            assert max_sd <= 28 and bad_sd == 0, (max_sd, bad_sd)
         elif mod["file_name"] == "BDB.dictionary.zip":
             assert cnt >= 7900, f"Expected >=7900 BDB entries, got {cnt}"
             h1254 = con.execute("SELECT definition FROM dictionary WHERE topic='H1254'").fetchone()[0]
             assert re.search(r"[\u0600-\u06FF]", h1254) and re.search(r"[\u0700-\u074F]", h1254), "Missing Arabic/Syriac Unicode in BDB H1254"
             assert "placeholder" not in h1254.lower(), "Leftover placeholder in BDB H1254"
+            max_sd = con.execute("SELECT MAX(LENGTH(short_definition)) FROM dictionary").fetchone()[0]
+            bad_sd = con.execute("SELECT COUNT(*) FROM dictionary WHERE short_definition LIKE '%· KJV%'").fetchone()[0]
+            assert max_sd <= 28 and bad_sd == 0, (max_sd, bad_sd)
+            style = info.get("html_style", "")
+            for fn, _, _, cls in build_strongs.BDB_FONT_SPECS:
+                assert fn in style and f".{cls}{{" in style, f"Missing font-face/class for {fn} in BDB html_style"
+            for cls in ("syr", "sam", "eth", "ara"):
+                cls_cnt = con.execute("SELECT COUNT(*) FROM dictionary WHERE definition LIKE ?", (f"%class='{cls}'%",)).fetchone()[0]
+                assert cls_cnt > 0, f"Missing class='{cls}' spans in BDB"
             morph_cnt = 0
             mtop_cnt = 0
     else:
         assert cnt >= 400, f"Expected >=400 dictionary entries, got {cnt}"
+        if mod["file_name"] == "KJVWords.dictionary.zip":
+            w_cnt = con.execute("SELECT COUNT(*) FROM words").fetchone()[0]
+            assert w_cnt >= 250, f"Expected >=250 KJVWords word-form mappings, got {w_cnt}"
+            bad_std = con.execute(
+                "SELECT COUNT(*) FROM words WHERE standard_form NOT IN (SELECT topic FROM dictionary)"
+            ).fetchone()[0]
+            assert bad_std == 0, f"Found {bad_std} KJVWords words rows pointing to missing topic"
+            bad_noop = con.execute(
+                "SELECT COUNT(*) FROM words WHERE variation = standard_form AND book_number = 0"
+            ).fetchone()[0]
+            assert bad_noop == 0, f"Found {bad_noop} redundant global identity rows in KJVWords words"
     for topic, defn in con.execute("SELECT topic, definition FROM dictionary"):
         errs = check_balanced_html(defn)
         assert not errs, f"Unbalanced dictionary HTML for topic {topic}: {errs[:3]}"
@@ -3524,9 +3547,22 @@ def verify_dictionary_module(mod, zip_path):
             f"{syn_cnt} synonym links, {morph_cnt} morph rules, {mtop_cnt} grammar links, 0 unbalanced tags"
         )
     else:
-        print(f"  Verified {mod['file_name']}: {cnt} dictionary topics, 0 unbalanced tags")
+        extra_w = f", {w_cnt} word-form mappings" if mod["file_name"] == "KJVWords.dictionary.zip" else ""
+        print(f"  Verified {mod['file_name']}: {cnt} dictionary topics{extra_w}, 0 unbalanced tags")
     con.close()
     os.remove(tmp_d)
+
+
+def verify_bundle_module(mod, zip_path):
+    """Verify .bundle.zip module (e.g. user/fonts/*.ttf)."""
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        assert names, f"Empty bundle {mod['file_name']}"
+        for n in names:
+            assert n.startswith("user/fonts/") and n.endswith(".ttf"), f"Unexpected bundle entry: {n}"
+            data = zf.read(n)
+            assert len(data) > 5000 and data[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true"), f"Invalid TTF {n}"
+    print(f"  Verified {mod['file_name']}: {len(names)} TTF fonts in user/fonts/")
 
 
 def verify_all(registry):
@@ -3536,6 +3572,9 @@ def verify_all(registry):
     for mod in registry["modules"]:
         zip_path = os.path.join(MOD_DIR, mod["file_name"])
         assert os.path.exists(zip_path), f"Missing {zip_path}"
+        if mod["file_name"].endswith(".bundle.zip"):
+            verify_bundle_module(mod, zip_path)
+            continue
         if mod["file_name"].endswith(".dictionary.zip"):
             verify_dictionary_module(mod, zip_path)
             continue
@@ -3755,11 +3794,15 @@ def main():
     bdb_mod = build_strongs.build_bdb_unabridged(
         MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE
     )
+    bdb_fonts_mod = build_strongs.build_bdb_fonts_bundle(
+        MOD_DIR, CACHE_DIR, BASE_RAW, UPDATE_DATE
+    )
     modules = [
         kjv_mod,
         dict_mod,
         strong_mod,
         bdb_mod,
+        bdb_fonts_mod,
         build_calvin_ccel(),
         henry_mod,
         build_poole(),
