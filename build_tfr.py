@@ -10,6 +10,8 @@ import unicodedata
 import urllib.request
 from collections import OrderedDict
 
+from build_xref import HEBREW_PSALM_SHIFT
+
 TFR_BASE = "https://mo-tfr-library.mo-podcast-feed.workers.dev/v1/works"
 TFR_HEADERS = {"User-Agent": "Mozilla/5.0", "Origin": "https://mereorthodoxy.com"}
 TFR_ATTR = (
@@ -19,6 +21,14 @@ TFR_ATTR = (
 )
 
 UPDATE_DATE_TFR = "2026-12-20"
+PSALM_FIX_DATE = "2026-12-23"
+PSALM_FIX_INFO = (
+    f"({PSALM_FIX_DATE}) Fixed Psalms: notes on titled psalms were one or two verses late (Hebrew numbering) "
+    "and now sit on the matching KJV verse"
+)
+PSALM_NOTE = (
+    "Psalm notes are placed on the KJV verse; the text itself cites titled Psalms by Hebrew verse, one or two higher. "
+)
 
 ROMAN_VALS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 
@@ -270,6 +280,12 @@ def _get_max_verses():
     return _TFR_MAX_VERSES
 
 
+def _source_max_verse(bnum, cnum):
+    """Last verse of a chapter as numbered in the Latin sources (Hebrew numbering in the Psalms)."""
+    shift = HEBREW_PSALM_SHIFT.get(cnum, 0) if bnum == 230 else 0
+    return _get_max_verses().get((bnum, cnum), 176) + shift
+
+
 def sanitize_tfr_scripts(text):
     """Normalize TFR OCR script glitches (Phoenician/Aramaic/Samaritan/Fraktur/Cyrillic/PUA/DEL/raw HTML)."""
     if not text:
@@ -419,7 +435,9 @@ _DEDIEU_STUB_RE = re.compile(
 )
 
 
-def _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments, drop_header_stubs=False):
+def _finalize_buckets(
+    buckets, link_scripture_refs, expand_ranges_with_fragments, drop_header_stubs=False, hebrew_psalm_links=False
+):
     """Convert OrderedDict[(b, c, v1, v2) -> list[html]] into MyBible rows + fragments."""
     strip_non_body = re.compile(
         r"<div class='verse-text'>.*?</div>|<h4>.*?</h4>|<p><b><font color='%COLOR_RED%'>[^<]*</font></b></p>",
@@ -428,6 +446,9 @@ def _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments
     mv = _get_max_verses()
     cleaned_buckets = OrderedDict()
     for (bnum, cnum, v1, v2), parts in buckets.items():
+        if bnum == 230 and v1 > 0:
+            shift = HEBREW_PSALM_SHIFT.get(cnum, 0)
+            v1, v2 = max(1, v1 - shift), max(1, v2 - shift)
         if cnum > 0:
             max_v = mv.get((bnum, cnum), 176)
             if v1 > max_v:
@@ -452,7 +473,7 @@ def _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments
             continue
         if drop_header_stubs and _DEDIEU_STUB_RE.fullmatch(re.sub(r"\s+", " ", plain)):
             continue
-        body = link_scripture_refs(body)
+        body = link_scripture_refs(body, hebrew_psalms=hebrew_psalm_links)
         raw_rows.append((bnum, cnum, v1, cnum, v2, 0, body))
     return expand_ranges_with_fragments(raw_rows)
 
@@ -604,7 +625,7 @@ def build_poole_synopsis(
                     cand_v1 = int(m_v.group(1))
                     cand_v2 = int(m_v.group(2)) if m_v.group(2) else cand_v1
                     rest = m_v.group(3).strip()
-                    max_v = _get_max_verses().get((cur_book, cur_chap), 176)
+                    max_v = _source_max_verse(cur_book, cur_chap)
                     # Monotonic verse check: must advance forward within chapter (allow small jump <= 15)
                     # and look like a Poole lemma/verse note (not a numbered sub-point "1. Because...")
                     is_explicit_v = ls.lower().startswith(("ver", "v."))
@@ -639,7 +660,7 @@ def build_poole_synopsis(
         "(London, 1669–1676; 5 folio volumes) — Poole's monumental Latin exegetical encyclopedia "
         "synthesizing 150+ Reformation, Puritan, Jewish, patristic, and scholastic interpreters "
         "across all 66 books of the Old and New Testaments (distinct from his shorter English Annotations). "
-        f"{TFR_ATTR}"
+        f"{PSALM_NOTE}{TFR_ATTR}"
     )
     origin = f"Matthew Poole, Synopsis Criticorum (1669–1676, 5 vols). {TFR_ATTR}"
     mod = write_module(
@@ -650,11 +671,7 @@ def build_poole_synopsis(
         rows,
         fragments=fragments,
     )
-    mod["update_date"] = UPDATE_DATE_TFR
-    mod["update_info"] = (
-        f"({UPDATE_DATE_TFR}) Initial release — 5-volume Latin Synopsis Criticorum in English "
-        "(AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
-    )
+    mod["update_date"], mod["update_info"] = PSALM_FIX_DATE, PSALM_FIX_INFO
     return mod
 
 
@@ -786,7 +803,7 @@ def build_piscator(
 
                 # Verse cues inside chapter
                 if cur_chap > 0:
-                    max_v = _get_max_verses().get((cur_book, cur_chap), 176)
+                    max_v = _source_max_verse(cur_book, cur_chap)
                     m_obs = _PISC_OBS_V_RE.match(ls)
                     m_same = _PISC_SAME_V_RE.match(ls)
                     m_sch = _PISC_SCHOL_V_RE.match(ls)
@@ -813,12 +830,14 @@ def build_piscator(
                 if out_h:
                     buckets.setdefault((cur_book, cur_chap, cur_v1, cur_v2), []).append(out_h)
 
-    rows, fragments = _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments)
+    rows, fragments = _finalize_buckets(
+        buckets, link_scripture_refs, expand_ranges_with_fragments, hebrew_psalm_links=True
+    )
     detailed_info = (
         "Johannes Piscator (1546–1625), Commentarii in Omnes Libros Veteris et Novi Testamenti "
         "(Herborn, 1646; 4 OT volumes + NT volume) — complete German Reformed whole-Bible commentary "
         "combining Ramist logical analysis, verse-by-verse scholia, and doctrinal observations on every chapter. "
-        f"{TFR_ATTR}"
+        f"{PSALM_NOTE}{TFR_ATTR}"
     )
     origin = f"Johannes Piscator, Commentarii in Omnes Libros Veteris et Novi Testamenti (1646). {TFR_ATTR}"
     mod = write_module(
@@ -829,11 +848,7 @@ def build_piscator(
         rows,
         fragments=fragments,
     )
-    mod["update_date"] = UPDATE_DATE_TFR
-    mod["update_info"] = (
-        f"({UPDATE_DATE_TFR}) Initial release — complete OT & NT Commentaries in English "
-        "(AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
-    )
+    mod["update_date"], mod["update_info"] = PSALM_FIX_DATE, PSALM_FIX_INFO
     return mod
 
 
@@ -844,6 +859,53 @@ _DEDIEU_VERSE_RE = re.compile(
     r"^(?:\*\*)?(?:(?:VERS?E?S?\.?|V\.?)\s+([IVXLCDM]+|\d{1,3})|(\d{1,3})\.\s+(?=[\u0590-\u05FF\u0370-\u03FF\"'“A-Z]))\.?\s*(?:\*\*)?\s*(.*)$",
     re.I,
 )
+
+
+# Psalm headings the page scan lost: (page, start of the note's first line) -> psalm.
+_DEDIEU_LOST_PSALMS = {
+    (160, "XI. XII. XIV. XV. PSAL. XI. "): 11,
+    (164, "VERS. 4. "): 27,
+    (164, "VERS. 8. "): 28,
+    (164, "VERS. 6. "): 29,
+    (165, "Ver. 8. "): 32,
+    (174, "VERS. 4. "): 57,
+    (176, "8. "): 61,
+    (176, "VERSE 10. "): 62,
+    (176, "VERSE 7. "): 64,
+    (182, "VERSE 11. "): 69,
+    (182, "VERSE 16. "): 71,
+    (183, "VERS. 5. "): 72,
+    (193, "VERS. 10. "): 109,
+    (194, "VERS. 5. "): 112,
+    (195, "VERS. 2. "): 116,
+}
+# Misprinted or misread numerals: (page, numeral) -> psalm the note quotes.
+_DEDIEU_WRONG_PSALMS = {(170, "LXVII"): 47, (171, "LXVII"): 47, (174, "LVI"): 55, (174, "LVII"): 56}
+
+
+def _dedieu_psalm_lines(pno, lines):
+    """Put each De Dieu psalm heading (often split over lines, e.g. 'PSAL.' / 'XVI. VERS.' / '1.') on its own line."""
+    out = []
+    for ln in (raw.strip() for raw in lines):
+        psalm = next((n for (page, start), n in _DEDIEU_LOST_PSALMS.items() if page == pno and ln.startswith(start)), 0)
+        if psalm:
+            # A bare "VERSE" line belongs to the verse number after it
+            out.insert(len(out) - bool(re.fullmatch(r"VERSE\.?", out[-1] if out else "")), f"PSALM {psalm}")
+            ln = ln.removeprefix("XI. XII. XIV. XV. PSAL. XI. ")
+        if ln:
+            out.append(ln)
+    text = "\n".join(out)
+    text = re.sub(
+        r"^(?:(?:PSALM|PSAL|Ps)\.?\s+([IVXLC]+)\b\.?|([IVXLC]+)\.(?= VERS))[ \n]?",
+        lambda m: f"PSALM {_DEDIEU_WRONG_PSALMS.get((pno, m.group(1)), m.group(1) or m.group(2))}\n",
+        text,
+        flags=re.M,
+    )
+    text = re.sub(r"^(?:ON )?(?:PSALM|PSAL)\.?\n", "", text, flags=re.M)
+    text = re.sub(r"^VERS?E?S?\.?\n(?=\d|[IVXLC]+\.)", "VERS. ", text, flags=re.M)
+    # "Psalm 46:" ending a printed line is prose, not a heading
+    text = re.sub(r"^(Psalm \d+:)\n", r"\1 ", text, flags=re.M)
+    return text.split("\n")
 
 
 def build_de_dieu(
@@ -896,6 +958,8 @@ def build_de_dieu(
         if 794 <= pno <= 797:
             continue
         body_lines, fns = extract_page_footnotes(p.get("en", ""))
+        if 157 <= pno <= 201:
+            body_lines = _dedieu_psalm_lines(pno, body_lines)
         for kind, val in page_events.get(pno, []):
             if kind == "book":
                 # Only apply first book event on a page so two books sharing a page don't overwrite the first!
@@ -904,6 +968,8 @@ def build_de_dieu(
                 cur_v = 0
                 break
             elif kind == "chap" and 1 <= val <= max_chaps.get(cur_book, 150):
+                if cur_book == 230 and any(ln.startswith("PSALM ") for ln in body_lines):
+                    continue
                 if cur_chap > 0 and val != cur_chap and _page_has_chap_heading(body_lines, val):
                     continue
                 cur_chap = val
@@ -965,7 +1031,7 @@ def build_de_dieu(
                 cand_v = parse_roman_or_int(tok)
                 is_explicit = m_v.group(1) is not None
                 rest = m_v.group(3).strip()
-                max_v = _get_max_verses().get((cur_book, cur_chap), 176)
+                max_v = _source_max_verse(cur_book, cur_chap)
                 if 1 <= cand_v <= max_v and (is_explicit or (cand_v > cur_v and cand_v - cur_v <= 25)):
                     cur_v = cand_v
                     if not rest:
@@ -978,14 +1044,14 @@ def build_de_dieu(
                 buckets.setdefault((cur_book, cur_chap, cur_v, cur_v), []).append(out_h)
 
     rows, fragments = _finalize_buckets(
-        buckets, link_scripture_refs, expand_ranges_with_fragments, drop_header_stubs=True
+        buckets, link_scripture_refs, expand_ranges_with_fragments, drop_header_stubs=True, hebrew_psalm_links=True
     )
     detailed_info = (
         "Ludovicus de Dieu (1590–1642), Critica Sacra, sive Animadversiones in Loca Quaedam "
         "Difficiliora Veteris et Novi Testamenti (Amsterdam, 1693) — Dutch Reformed Orientalist "
         "commentary on difficult Old and New Testament passages using Hebrew, Syriac, Arabic, "
         "Aramaic, and Ethiopic philology (includes his Syriac Apocalypse notes). "
-        f"{TFR_ATTR}"
+        f"{PSALM_NOTE}{TFR_ATTR}"
     )
     origin = f"Ludovicus de Dieu, Critica Sacra (Amsterdam, 1693). {TFR_ATTR}"
     mod = write_module(
@@ -996,11 +1062,7 @@ def build_de_dieu(
         rows,
         fragments=fragments,
     )
-    mod["update_date"] = UPDATE_DATE_TFR
-    mod["update_info"] = (
-        f"({UPDATE_DATE_TFR}) Initial release — Critica Sacra (OT & NT difficult texts) in English "
-        "(AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
-    )
+    mod["update_date"], mod["update_info"] = PSALM_FIX_DATE, PSALM_FIX_INFO
     return mod
 
 
@@ -1117,7 +1179,7 @@ def build_cocceius(
                 if cur_chap > 0:
                     m_v = _COCC_V_RE.match(ls)
                     if m_v:
-                        max_v = _get_max_verses().get((cur_book, cur_chap), 176)
+                        max_v = _source_max_verse(cur_book, cur_chap)
                         v1 = int(m_v.group(1))
                         v2 = int(m_v.group(2)) if m_v.group(2) else v1
                         if 1 <= v1 <= max_v:
@@ -1129,12 +1191,14 @@ def build_cocceius(
                 if out_h:
                     buckets.setdefault((cur_book, cur_chap, cur_v1, cur_v2), []).append(out_h)
 
-    rows, fragments = _finalize_buckets(buckets, link_scripture_refs, expand_ranges_with_fragments)
+    rows, fragments = _finalize_buckets(
+        buckets, link_scripture_refs, expand_ranges_with_fragments, hebrew_psalm_links=True
+    )
     detailed_info = (
         "Johannes Cocceius (1603–1669), Biblical Commentaries from Opera Omnia Theologica, "
         "Vols. 1–6 (Amsterdam, 1673–1675) — Dutch Reformed federal/covenant exegesis covering "
         "Genesis–Deuteronomy, Judges, Psalms–Malachi, and all 27 books of the New Testament. "
-        f"{TFR_ATTR}"
+        f"{PSALM_NOTE}{TFR_ATTR}"
     )
     origin = f"Johannes Cocceius, Opera Omnia Vols. 1–6 (Amsterdam, 1673–1675). {TFR_ATTR}"
     mod = write_module(
@@ -1145,11 +1209,7 @@ def build_cocceius(
         rows,
         fragments=fragments,
     )
-    mod["update_date"] = UPDATE_DATE_TFR
-    mod["update_info"] = (
-        f"({UPDATE_DATE_TFR}) Initial release — Biblical Commentaries from Opera Omnia Vols. 1–6 "
-        "(AI translation by The Faith Received / Mere Orthodoxy, used with permission)"
-    )
+    mod["update_date"], mod["update_info"] = PSALM_FIX_DATE, PSALM_FIX_INFO
     return mod
 
 

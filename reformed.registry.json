@@ -120,8 +120,8 @@
       "file_name": "Dutch-c.commentaries.zip",
       "language_code": "en",
       "description": "1657 Dutch Annotations on the Whole Bible (Synod of Dort)",
-      "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_date": "2026-12-23",
+      "update_info": "(2026-12-23) Fixed Psalms: notes on titled psalms were one or two verses late (Hebrew numbering) and now sit on the matching KJV verse"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Diodati-c.commentaries.zip",
@@ -176,32 +176,32 @@
       "file_name": "PooleSyn-c.commentaries.zip",
       "language_code": "en",
       "description": "Matthew Poole — Synopsis Criticorum (1669–1676; The Faith Received)",
-      "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
+      "update_date": "2026-12-23",
+      "update_info": "(2026-12-23) Fixed Psalms: notes on titled psalms were one or two verses late (Hebrew numbering) and now sit on the matching KJV verse"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Piscator-c.commentaries.zip",
       "file_name": "Piscator-c.commentaries.zip",
       "language_code": "en",
       "description": "Johannes Piscator — Whole Bible Commentaries (1646; The Faith Received)",
-      "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
+      "update_date": "2026-12-23",
+      "update_info": "(2026-12-23) Fixed Psalms: notes on titled psalms were one or two verses late (Hebrew numbering) and now sit on the matching KJV verse"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/DeDieu-c.commentaries.zip",
       "file_name": "DeDieu-c.commentaries.zip",
       "language_code": "en",
       "description": "Ludovicus de Dieu — Critica Sacra (1693; The Faith Received)",
-      "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) Formatting & indexing audit fixes: aligned out-of-range verses/books, validated B: links, cleaned encoding/OCR glitches, empty tags, and mobile paragraph breaks"
+      "update_date": "2026-12-23",
+      "update_info": "(2026-12-23) Fixed Psalms: notes on titled psalms were one or two verses late (Hebrew numbering) and now sit on the matching KJV verse"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Cocceius-c.commentaries.zip",
       "file_name": "Cocceius-c.commentaries.zip",
       "language_code": "en",
       "description": "Johannes Cocceius — Biblical Commentaries (1673; The Faith Received)",
-      "update_date": "2026-12-20",
-      "update_info": "(2026-12-20) MyBible MP 6.1.2 compatibility fix: mirror content_fragments.fragment into text column so multi-commentary popups & CommentaryWindow load cleanly"
+      "update_date": "2026-12-23",
+      "update_info": "(2026-12-23) Fixed Psalms: notes on titled psalms were one or two verses late (Hebrew numbering) and now sit on the matching KJV verse"
     },
     {
       "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/Beza-c.commentaries.zip",
@@ -218,6 +218,14 @@
       "description": "George Leo Haydock — Apocrypha / Deuterocanonical Commentary (1859)",
       "update_date": "2026-12-20",
       "update_info": "(2026-12-20) Initial release: 2,269 verse-by-verse notes across all 12 Vulgate Deuterocanonical / Apocrypha books mapped to KJV versification with tappable B: Scripture links"
+    },
+    {
+      "download_url": "https://raw.githubusercontent.com/qilto/mybible-modules/main/modules/XRef.crossreferences.zip",
+      "file_name": "XRef.crossreferences.zip",
+      "language_code": "en",
+      "description": "Comprehensive Bible Cross-References (TSK, OpenBible, 1611 margins & classic commentaries)",
+      "update_date": "2026-12-23",
+      "update_info": "(2026-12-23) Initial release: 1,066,665 ranked cross-references from 56 sources"
     }
   ]
 }

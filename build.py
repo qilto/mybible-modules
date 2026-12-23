@@ -230,8 +230,11 @@ SCRIPTURE_REF_RE = re.compile(
 _TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
 
 
-def link_scripture_refs(html_str):
-    """Turn Bible references in text nodes into native MyBible B: hyperlinks."""
+def link_scripture_refs(html_str, hebrew_psalms=False):
+    """Turn Bible references in text nodes into native MyBible B: hyperlinks.
+
+    hebrew_psalms: the text cites titled Psalms by Hebrew verse, so links are moved to the KJV verse.
+    """
     parts = _TAG_SPLIT_RE.split(html_str)
     in_anchor = False
     out = []
@@ -265,6 +268,10 @@ def link_scripture_refs(html_str):
             if ch < 1 or ch > MAX_CHAPS[bnum]:
                 return m.group(0)
             max_v = get_max_verses().get((bnum, ch), 176)
+            if hebrew_psalms and bnum == 230 and v1 > 0:
+                shift = build_xref.HEBREW_PSALM_SHIFT.get(ch, 0)
+                v1 = max(1, v1 - shift)
+                v2 = v2 and v2 - shift
             if v1 < 1 or v1 > max_v:
                 return m.group(0)
             if v2 is not None and v1 < v2 <= max_v:
@@ -1203,7 +1210,7 @@ def format_dutch_verse(raw_text):
             parts.append(f"<p class='entry'>{fmt_lemma(html.escape(lemma))} — {note_html}</p>")
         else:
             parts.append(f"<p class='entry'>{note_html}</p>")
-    return link_scripture_refs("".join(parts))
+    return link_scripture_refs("".join(parts), hebrew_psalms=True)
 
 
 def build_dutch_1657():
@@ -1244,7 +1251,12 @@ def build_dutch_1657():
                     formatted = format_dutch_verse(joined)
                     if formatted:
                         mv = get_max_verses().get((book_num, cur_chap), 176)
-                        if cur_chap > 0 and cur_verse > mv:
+                        shift = build_xref.HEBREW_PSALM_SHIFT.get(cur_chap, 0) if book_num == 230 else 0
+                        kjv_verse = max(1, cur_verse - shift)
+                        if shift and kjv_verse == 1 and cur_verse > 1 and rows and rows[-1][:3] == (230, cur_chap, 1):
+                            # Psalm title notes and the first verse proper share KJV verse 1
+                            rows[-1] = (*rows[-1][:6], rows[-1][6] + formatted)
+                        elif cur_chap > 0 and kjv_verse > mv:
                             # 1637 Statenvertaling versification exceeds KJV chapter length: attach to final KJV verse
                             note = f"<p><b>(Statenvertaling v. {cur_verse})</b></p>{formatted}"
                             merged = False
@@ -1257,7 +1269,7 @@ def build_dutch_1657():
                             if not merged:
                                 rows.append((book_num, cur_chap, mv, cur_chap, mv, 0, note))
                         else:
-                            rows.append((book_num, cur_chap, cur_verse, cur_chap, cur_verse, 0, formatted))
+                            rows.append((book_num, cur_chap, kjv_verse, cur_chap, kjv_verse, 0, formatted))
             cur_verse = None
             cur_verse_parts = []
 
@@ -1265,7 +1277,7 @@ def build_dutch_1657():
             nonlocal chap_intro_parts
             if cur_chap > 0 and chap_intro_parts:
                 joined = "".join(
-                    f"<p>{link_scripture_refs(html.escape(p))}</p>" for p in chap_intro_parts if p
+                    f"<p>{link_scripture_refs(html.escape(p), hebrew_psalms=True)}</p>" for p in chap_intro_parts if p
                 )
                 if joined:
                     # Merge with any existing chapter-0 intro rather than emitting duplicate rows
@@ -1291,7 +1303,7 @@ def build_dutch_1657():
                 flush_chap_intro()
                 if cur_chap == 0 and book_intro_parts:
                     joined = "".join(
-                        f"<p>{link_scripture_refs(html.escape(p))}</p>" for p in book_intro_parts if p
+                        f"<p>{link_scripture_refs(html.escape(p), hebrew_psalms=True)}</p>" for p in book_intro_parts if p
                     )
                     rows.append((book_num, 0, 0, 0, 0, 1, f"{fmt_heading('Argument of the Book')}{joined}"))
                     book_intro_parts = []
@@ -1338,7 +1350,7 @@ def build_dutch_1657():
         flush_verse()
         flush_chap_intro()
 
-    return write_module(
+    mod = write_module(
         abbr="Dutch-c",
         description="1657 Dutch Annotations on the Whole Bible (Synod of Dort)",
         detailed_info=(
@@ -1346,7 +1358,8 @@ def build_dutch_1657():
             "<p>Ordered by the <b>Synod of Dort</b> (1618), published in Dutch (1637), and "
             "translated into English by <b>Theodore Haak</b> (London, 1657). Formatted with "
             "the 1657 verse text followed by itemized phrase-by-phrase annotations and tappable "
-            "Scripture cross-references across all 66 books.</p>"
+            "Scripture cross-references across all 66 books. Psalm notes and links are placed on the "
+            "KJV verse; the printed text cites titled Psalms by Hebrew verse, one or two higher.</p>"
             "<p>Underlying 1657 work is public domain. English electronic USFM transcription "
             "© 2009–2021 Teus Benschop, used and redistributed under the GNU Free Documentation "
             "License (GFDL) v1.2 or later: "
@@ -1359,6 +1372,8 @@ def build_dutch_1657():
         ),
         rows=rows,
     )
+    mod["update_date"], mod["update_info"] = build_tfr.PSALM_FIX_DATE, build_tfr.PSALM_FIX_INFO
+    return mod
 
 
 def format_diodati_html(raw_html):
@@ -3262,6 +3277,7 @@ import build_kjv
 import build_mather
 import build_strongs
 import build_tfr
+import build_xref
 
 
 def build_haydock_apoc():
@@ -3565,6 +3581,57 @@ def verify_bundle_module(mod, zip_path):
     print(f"  Verified {mod['file_name']}: {len(names)} TTF fonts in user/fonts/")
 
 
+def verify_crossreferences_module(mod, zip_path):
+    """Verify .crossreferences.zip module (MyBible cross_references table in KJV versification)."""
+    db_name = mod["file_name"].replace(".zip", ".SQLite3")
+    with zipfile.ZipFile(zip_path) as zf:
+        assert zf.namelist() == [db_name], zf.namelist()
+        tmp_db = zf.extract(db_name, os.path.join(CACHE_DIR, "xref_tmp"))
+    con = sqlite3.connect(tmp_db)
+    info = dict(con.execute("SELECT name, value FROM info"))
+    assert info["description"] == mod["description"] and info["versification"] == "KJV+"
+    assert info["requires_reverse_processing"] == "true" and "CC BY-SA 4.0" in info["origin"]
+    indexes = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert indexes == {"book_and_chapter", "book_and_chapter_to"}, indexes
+    rows = con.execute(
+        "SELECT book, chapter, verse, verse_end, book_to, chapter_to, verse_to_start, verse_to_end, votes "
+        "FROM cross_references"
+    ).fetchall()
+    con.close()
+    os.remove(tmp_db)
+
+    mv = get_max_verses()
+    for b, c, v, ve, tb, tc, tv, tve, votes in rows:
+        assert 1 <= v <= mv.get((b, c), 0) and (ve == 0 or v < ve <= mv[(b, c)]), f"Bad source {b} {c}:{v}-{ve}"
+        assert 1 <= tv <= mv.get((tb, tc), 0) and (tve == 0 or tv < tve <= mv[(tb, tc)]), f"Bad target {tb} {tc}:{tv}-{tve}"
+        assert (b, c, v) != (tb, tc, tv) and votes >= 1, f"Bad link {b} {c}:{v}"
+    votes_by_link = {(*r[:4], *r[4:7]): r[8] for r in rows}
+    assert len(votes_by_link) == len(rows), "Duplicate cross-references"
+    assert len(rows) > 950000, f"Expected >950000 cross-references, got {len(rows)}"
+    canon = {b[0] for b in BOOKS}
+    assert {r[0] for r in rows} >= canon, "Canonical book without cross-references"
+    linked = {r[:3] for r in rows if r[0] in canon}
+    assert len(linked) > 30000, f"Only {len(linked)} canonical verses have cross-references"
+
+    def votes(*link):
+        return votes_by_link.get((*link[:3], 0, *link[3:]), 0)
+
+    assert votes(500, 3, 16, 520, 5, 8) > 100, "John 3:16 -> Rom 5:8 missing or ranked low"
+    assert votes(470, 4, 4, 50, 8, 3) >= 10, "Matt 4:4 -> Deut 8:3 missing"
+    assert votes(270, 2, 18, 230, 22, 8) >= 10, "1611 Apocrypha margin Wis 2:18 -> Ps 22:8 missing"
+    print(f"  Verified {mod['file_name']}: {len(rows)} links from {len(linked)} canonical verses")
+
+
+# Hebrew-numbered sources: (psalm, KJV verse, words of the note that belongs there)
+PSALM_NUMBERING_CHECKS = {
+    "Dutch-c": (3, 1, "adversaries multiplied"),
+    "PooleSyn-c": (51, 2, "Wash me thoroughly"),
+    "Piscator-c": (22, 21, "Leonis"),
+    "Cocceius-c": (22, 3, "O Holy One"),
+    "DeDieu-c": (57, 4, "in the midst of lions"),
+}
+
+
 def verify_all(registry):
     assert registry["file_name"] == "reformed.registry.json"
     assert registry["url"].startswith("https://")
@@ -3574,6 +3641,9 @@ def verify_all(registry):
         assert os.path.exists(zip_path), f"Missing {zip_path}"
         if mod["file_name"].endswith(".bundle.zip"):
             verify_bundle_module(mod, zip_path)
+            continue
+        if mod["file_name"].endswith(".crossreferences.zip"):
+            verify_crossreferences_module(mod, zip_path)
             continue
         if mod["file_name"].endswith(".dictionary.zip"):
             verify_dictionary_module(mod, zip_path)
@@ -3602,6 +3672,13 @@ def verify_all(registry):
         assert bad_md == 0, f"Markdown image left in {mod['file_name']}"
         bad_amp = con.execute("SELECT COUNT(*) FROM commentaries WHERE text LIKE '%&amp;amp;%'").fetchone()[0]
         assert bad_amp == 0, f"Double-escaped amp in {mod['file_name']}"
+        psalm_check = PSALM_NUMBERING_CHECKS.get(mod["file_name"].split(".")[0])
+        if psalm_check:
+            notes = con.execute(
+                "SELECT text FROM commentaries WHERE book_number=230 AND chapter_number_from=? AND verse_number_from=?",
+                psalm_check[:2],
+            ).fetchall()
+            assert any(psalm_check[2] in t for (t,) in notes), f"Psalm note off its KJV verse in {mod['file_name']}"
         # Verify B: links, real commentary body (no verse-text-only / heading-only rows), and strict HTML balance
         link_count = 0
         unbalanced = []
@@ -3826,6 +3903,8 @@ def main():
         ),
         build_haydock_apoc(),
     ]
+    # Reads the Scripture links out of the commentary modules built above
+    modules.append(build_xref.build_xref(MOD_DIR, CACHE_DIR, BASE_RAW, get_max_verses(), USFM_TO_NUM))
     registry = {
         "url": f"{BASE_RAW}/reformed.registry.json",
         "file_name": "reformed.registry.json",
