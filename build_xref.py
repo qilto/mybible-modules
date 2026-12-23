@@ -440,7 +440,8 @@ def rank_links(ls):
     for (src, to), sources in ls.links.items():
         if all(s not in REFERENCE_SOURCES and citations[src, s] > MAX_CITATIONS for s in sources):
             continue
-        both = sources | ls.links.get((to, src), set()) | passage_support.get((src, to), set())
+        both = sources | ls.links.get((to, src), set())
+        both |= passage_support.get((src, to), set()) | passage_support.get((to, src), set())
         votes = max(ls.votes.get((src, to), 0), ls.votes.get((to, src), 0))
         # Links OpenBible readers voted down keep their negative vote and sink to the bottom
         votes = votes or min(ls.votes.get((src, to), 0), ls.votes.get((to, src), 0))
@@ -478,8 +479,11 @@ def build_xref(mod_dir, cache_dir, base_raw, max_verses, usfm_to_num):
     con.executemany(
         "INSERT INTO info (name, value) VALUES (?, ?)",
         [
-            ("language", "en"),
+            # No "language": MyBible treats cross-references as language-neutral
             ("description", description),
+            ("description_de", "Umfassende Querverweise zur Bibel (TSK, OpenBible, Randverweise von 1611 und klassische Kommentare)"),
+            ("description_ru", "Полный сборник перекрёстных ссылок (TSK, OpenBible, ссылки на полях 1611 г. и классические комментарии)"),
+            ("description_uk", "Повна збірка перехресних посилань (TSK, OpenBible, посилання на полях 1611 р. і класичні коментарі)"),
             (
                 "detailed_info",
                 f"<h2>Comprehensive Bible Cross-References</h2><p><b>{len(rows):,}</b> links merged from "
@@ -527,7 +531,6 @@ def build_xref(mod_dir, cache_dir, base_raw, max_verses, usfm_to_num):
     return {
         "download_url": f"{base_raw}/modules/{zip_name}",
         "file_name": zip_name,
-        "language_code": "en",
         "description": description,
         "update_date": XREF_DATE,
         "update_info": f"({XREF_DATE}) Initial release: {len(rows):,} ranked cross-references from {n_sources} sources",

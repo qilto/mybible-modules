@@ -3590,6 +3590,8 @@ def verify_crossreferences_module(mod, zip_path):
     con = sqlite3.connect(tmp_db)
     info = dict(con.execute("SELECT name, value FROM info"))
     assert info["description"] == mod["description"] and info["versification"] == "KJV+"
+    assert "language" not in info and "language_code" not in mod, "Cross-references must be language-neutral"
+    assert all(info.get(f"description_{lang}") for lang in ("de", "ru", "uk"))
     assert info["requires_reverse_processing"] == "true" and "CC BY-SA 4.0" in info["origin"]
     indexes = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
     assert indexes == {"book_and_chapter", "book_and_chapter_to"}, indexes
@@ -3607,6 +3609,9 @@ def verify_crossreferences_module(mod, zip_path):
         assert (b, c, v) != (tb, tc, tv) and votes >= 1, f"Bad link {b} {c}:{v}"
     votes_by_link = {(*r[:4], *r[4:7]): r[8] for r in rows}
     assert len(votes_by_link) == len(rows), "Duplicate cross-references"
+    scores = {(r[:3], r[4:7]): r[8] for r in rows if r[3] == 0}
+    uneven = sum(scores.get((to, src), score) != score for (src, to), score in scores.items())
+    assert uneven == 0, f"{uneven} links score differently in each direction"
     assert len(rows) > 950000, f"Expected >950000 cross-references, got {len(rows)}"
     canon = {b[0] for b in BOOKS}
     assert {r[0] for r in rows} >= canon, "Canonical book without cross-references"
